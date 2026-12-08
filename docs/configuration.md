@@ -204,12 +204,51 @@ When enabled, an additional `*-llm.log` file in the same directory records LLM c
 |---|---|---|---|
 | `indirectExecution.enabled` | `boolean` | `true` | Enable file content analysis before execution |
 | `indirectExecution.scriptExtensions` | `string[]` | `.sh`, `.py`, `.js`, `.ts`, etc. | File extensions to intercept |
-| `indirectExecution.systemPaths` | `string[]` | `/usr/bin/`, `/usr/local/bin/`, etc. | System paths to monitor |
+| `indirectExecution.systemPaths` | `string[]` | `/usr/bin/`, `/usr/local/bin/`, etc. | Prefix-matched paths skipped by the binary/content check; do not add user-writable directories |
+| `indirectExecution.trustedBinaries` | `{ path: string, sha256: string }[]` | `[]` | Exact executable path + SHA-256 pin; mismatches block before normal evaluation |
 | `indirectExecution.maxContentSize` | `number` | `65536` | Max file content size to analyze (bytes) |
 | `indirectExecution.blockBinaries` | `boolean` | `true` | Block execution of binary files |
 | `indirectExecution.interpreters` | `string[]` | `bash`, `python`, `node`, etc. | Interpreter commands to intercept |
 | `indirectExecution.systemPrompt` | `string` | `""` | Custom system prompt (empty = built-in default) |
 | `indirectExecution.promptTemplate` | `string` | `""` | Custom prompt template (empty = built-in default) |
+
+**Pin one binary without trusting its directory** (unreleased source feature; not
+available in the published 2.2.0 bundle):
+
+```json
+{
+  "indirectExecution": {
+    "trustedBinaries": [{
+      "path": "/home/linuxbrew/.linuxbrew/bin/llama-server",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    }]
+  }
+}
+```
+
+Replace the example digest with the reviewed executable's **actual** SHA-256
+(for example, `sha256sum /home/linuxbrew/.linuxbrew/bin/llama-server`).
+This gate runs in the existing indirect-execution hook: it requires
+`indirectExecution.enabled`, an enabled LLM safety evaluator, and the shell
+tool included in `llm.safetyEvaluator.tools`. It is not a global shell policy.
+`path` must be absolute and normalized; `sha256` must be 64 lowercase hex
+characters. Paths compare for equality, **not prefix**: `llama-server-test`
+does not match. A Homebrew symlink is allowed; Warden hashes the target bytes
+on every intercepted invocation. Missing, unreadable, non-executable, changed
+or duplicate entries fail closed. If the binary is upgraded, review it and
+update the configured digest. A listed path is checked even if it also falls
+under `systemPaths`; other paths keep the existing policy. This pin skips only
+the file-content/binary check; other command policy still applies.
+
+Bare commands with the configured filename (such as `llama-server --version`)
+are resolved in Warden's process `PATH` order; a shadowing executable is
+checked, not mistaken for the pinned file. Direct absolute paths are safest:
+shell wrappers, inline `PATH` changes, command substitutions and other complex
+shell syntax are **not** comprehensively resolved by the indirect-execution
+extractor. This is a pre-execution check, **not tamper-proof execution**:
+a symlink/target can change between Warden's check and the shell's later exec.
+Also protect Warden's config and code from untrusted writers; someone who can
+replace both the binary and its configured hash can defeat this pin.
 
 ### `llm` — LLM Integration
 
@@ -626,6 +665,12 @@ This example shows the commonly used options with explanatory comments. In pract
       "REDIS_URL",
       "MONGODB_URI"
     ]
+  },
+
+  // Pin reviewed non-system executables without broadening systemPaths.
+  // Empty by default; see indirectExecution.trustedBinaries above for a sample.
+  "indirectExecution": {
+    "trustedBinaries": []
   },
 
   // ── LLM Integration ──

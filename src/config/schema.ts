@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { isAbsolute, normalize } from "path"
 
 const patternCategorySchema = z.enum([
   "api-keys",
@@ -54,6 +55,25 @@ const indirectExecutionSchema = z.object({
   enabled: z.boolean().optional(),
   scriptExtensions: z.array(z.string()).optional(),
   systemPaths: z.array(z.string()).optional(),
+  trustedBinaries: z.array(z.strictObject({
+    path: z.string().refine(
+      (path) => isAbsolute(path) && normalize(path) === path && path !== "/",
+      "Use an absolute, normalized executable path",
+    ),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/, "Use a lowercase 64-character SHA-256 hex digest"),
+  })).superRefine((entries, ctx) => {
+    const paths = new Set<string>()
+    for (const [index, entry] of entries.entries()) {
+      if (paths.has(entry.path)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [index, "path"],
+          message: "Duplicate trusted binary path",
+        })
+      }
+      paths.add(entry.path)
+    }
+  }).optional(),
   maxContentSize: z.number().int().positive().optional(),
   blockBinaries: z.boolean().optional(),
   interpreters: z.array(z.string()).optional(),

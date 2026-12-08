@@ -8,6 +8,11 @@ versions before 2.0.0 are available in the git history and release tags.
 
 ### Added
 
+- Add opt-in `indirectExecution.trustedBinaries` exact-path SHA-256 pins for
+  intercepted non-system executables; verify bytes on every call, block missing
+  or changed pins, and retain existing policy for all other commands. This
+  pre-execution check is subject to shell-execution races and does not protect
+  an attacker-writable configuration.
 - Automatically watch global and project Warden configuration files. Stable
   saves rebuild configuration-dependent components and refresh the tool registry
   without restarting OpenCode or re-registering enforcement hooks.

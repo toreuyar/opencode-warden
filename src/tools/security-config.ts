@@ -97,6 +97,7 @@ export function createSecurityConfigTool(deps: ConfigViewDeps) {
       lines.push(`Enabled: ${config.indirectExecution.enabled}`)
       lines.push(`Script Extensions: ${config.indirectExecution.scriptExtensions.length} types`)
       lines.push(`Block Binaries: ${config.indirectExecution.blockBinaries}`)
+      lines.push(`SHA-256 Pinned Binaries: ${config.indirectExecution.trustedBinaries.length}`)
 
       // Blocked file paths
       if (config.blockedFilePaths.length > 0) {

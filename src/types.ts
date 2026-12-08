@@ -95,10 +95,16 @@ export interface WrittenFileMetadata {
 
 // ─── Indirect Execution Config ───
 
+export interface TrustedBinary {
+  path: string
+  sha256: string
+}
+
 export interface IndirectExecutionConfig {
   enabled: boolean
   scriptExtensions: string[]
   systemPaths: string[]
+  trustedBinaries: TrustedBinary[]
   maxContentSize: number
   blockBinaries: boolean
   interpreters: string[]

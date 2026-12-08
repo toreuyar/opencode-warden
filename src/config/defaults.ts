@@ -130,6 +130,7 @@ export const DEFAULT_CONFIG: SecurityGuardConfig = {
       "/usr/bin/", "/usr/local/bin/", "/bin/", "/sbin/",
       "/usr/sbin/", "/usr/local/sbin/", "/opt/", "/snap/bin/", "/nix/store/",
     ],
+    trustedBinaries: [],
     maxContentSize: 65536, // 64KB — limited by LLM context window
     blockBinaries: true,
     interpreters: [

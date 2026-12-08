@@ -1,5 +1,6 @@
-import { readFileSync, existsSync, statSync } from "fs"
+import { readFileSync, existsSync, statSync, accessSync, constants } from "fs"
 import { resolve, extname, basename } from "path"
+import type { TrustedBinary } from "../types.js"
 
 /**
  * Extract file paths that a bash command would execute.
@@ -13,9 +14,11 @@ import { resolve, extname, basename } from "path"
 export function extractExecutedFilePaths(
   command: string,
   interpreters: string[],
+  trustedBinaries: ReadonlyArray<Pick<TrustedBinary, "path">> = [],
 ): string[] {
   const paths: string[] = []
   const cwd = process.cwd()
+  const trustedNames = new Set(trustedBinaries.map((entry) => basename(entry.path)))
 
   // Split on && ; || to handle chained commands
   const segments = command.split(/\s*(?:&&|\|\||;)\s*/)
@@ -43,10 +46,10 @@ export function extractExecutedFilePaths(
       }
       // Also check each pipe segment individually for direct/interpreter patterns
       for (const part of pipeParts) {
-        extractFromSingleCommand(part.trim(), interpreters, cwd, paths)
+        extractFromSingleCommand(part.trim(), interpreters, cwd, paths, trustedNames)
       }
     } else {
-      extractFromSingleCommand(trimmed, interpreters, cwd, paths)
+      extractFromSingleCommand(trimmed, interpreters, cwd, paths, trustedNames)
     }
   }
 
@@ -227,6 +230,7 @@ function extractFromSingleCommand(
   interpreters: string[],
   cwd: string,
   results: string[],
+  trustedNames: Set<string>,
 ): void {
   const tokens = tokenize(command)
   if (tokens.length === 0) return
@@ -235,6 +239,26 @@ function extractFromSingleCommand(
 
   // Skip if command is a pure shell builtin with no file reference
   if (!cmd) return
+
+  if (trustedNames.has(basename(cmd))) {
+    if (cmd.startsWith("/") || cmd.startsWith("./") ||
+        cmd.startsWith("../") || cmd.startsWith("~/")) {
+      const resolved = resolveFilePath(cmd, cwd)
+      if (resolved) results.push(resolved)
+    } else {
+      // Only resolve bare names explicitly pinned in configuration. Resolve
+      // in PATH order so a shadowing executable cannot inherit the pin.
+      for (const directory of (process.env.PATH ?? "").split(":")) {
+        const candidate = resolve(cwd, directory || ".", cmd)
+        try {
+          if (!statSync(candidate).isFile()) continue
+          accessSync(candidate, constants.X_OK)
+          results.push(candidate)
+          break
+        } catch { /* Shell would try the next PATH entry. */ }
+      }
+    }
+  }
 
   // `source file` or `. file`
   if ((cmd === "source" || cmd === ".") && tokens.length >= 2) {

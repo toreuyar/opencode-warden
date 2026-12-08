@@ -110,6 +110,10 @@
     ]
   },
 
+  "indirectExecution": {
+    "trustedBinaries": []
+  },
+
   "llm": {
     "enabled": true,
     "debug": true,

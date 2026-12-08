@@ -23,6 +23,7 @@ import {
 } from "../utils/script-detection.js"
 import { isRemoteCommand } from "../utils/ssh.js"
 import { hasSequentialShellBatch, SHELL_SEQUENCE_BLOCK_MESSAGE, SHELL_SEQUENCE_BLOCK_REASON } from "../utils/shell-sequence.js"
+import { checkTrustedBinary } from "../utils/trusted-binary.js"
 
 interface InputSanitizerDeps {
   engine: DetectionEngine
@@ -437,10 +438,36 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
       typeof output.args.command === "string"
     ) {
       const command = output.args.command as string
-      const executedPaths = extractExecutedFilePaths(command, indirectConfig.interpreters)
+      const executedPaths = extractExecutedFilePaths(
+        command, indirectConfig.interpreters, indirectConfig.trustedBinaries,
+      )
 
       for (const execPath of executedPaths) {
         diagnosticLogger?.step("input-sanitizer", `Indirect execution: checking ${execPath}`)
+
+        // An explicit hash pin takes precedence even over systemPaths.
+        // A mismatch must never fall back to the usual script/LLM evaluation.
+        const trust = checkTrustedBinary(execPath, indirectConfig.trustedBinaries)
+        if (trust === "trusted") {
+          debugLog?.(`Indirect execution: ${execPath} → SKIP (SHA-256 verified)`)
+          diagnosticLogger?.step("input-sanitizer", `Indirect execution: ${execPath} → trusted digest`)
+          continue
+        }
+        if (trust === "rejected") {
+          diagnosticLogger?.decision("input-sanitizer", input.tool, `BLOCKED trusted binary digest mismatch: ${execPath}`)
+          await auditLogger.log({
+            timestamp: new Date().toISOString(),
+            tool: input.tool,
+            hook: "before",
+            sessionId: input.sessionID,
+            callId: input.callID,
+            detections: [],
+            blocked: true,
+            blockReason: `Trusted binary unavailable or SHA-256 mismatch: ${execPath}`,
+            redactedCount: totalDetections,
+          })
+          throw new Error(`Warden: Trusted binary unavailable or SHA-256 mismatch.\nFile: ${execPath}`)
+        }
 
         // System path → skip content check (normal command eval still applies)
         if (isSystemPath(execPath, indirectConfig.systemPaths)) {

@@ -83,6 +83,14 @@ lockdown; correcting the file restores protection automatically. See
 Use the [configuration reference](docs/configuration.md) for provider credentials,
 rules, and overrides, or start from [the complete example](opencode-warden.example.json).
 
+**Unreleased source feature — pinned executables:** `indirectExecution.trustedBinaries`
+accepts an exact executable path and a SHA-256 digest instead of trusting an
+entire user-writable directory through `systemPaths`. A changed binary blocks;
+Warden still applies other command checks. It is a pre-execution integrity
+check, not atomic execution or protection against an editable config. See
+[configuration and limitations](docs/configuration.md#indirectexecution--indirect-execution-prevention).
+This is not yet in the published 2.2.0 plugin.
+
 ### New in 2.2.0: one GPU, many tool calls
 
 Parallel tool calls no longer have to overwhelm a single-request evaluator.

@@ -318,6 +318,19 @@ The safety evaluator analyzes tool calls across **12 risk dimensions**:
 Dimensions describe effects, not blanket bans on command names. Routine sudo,
 monitoring, and service maintenance are distinguished from prohibited effects.
 
+### Static binary integrity check
+
+For shell calls covered by indirect-execution analysis, Warden blocks detected
+non-system binaries before their content reaches the evaluator. The unreleased
+`indirectExecution.trustedBinaries` option allows an **exact command path**
+only when a fresh SHA-256 of its current target matches the configured digest.
+This check takes precedence over `systemPaths`, does not trust sibling names,
+and fails closed on a mismatch. Other command checks still run after a match.
+It is not an LLM verdict, but the existing gate runs only when the LLM safety
+evaluator and indirect-execution checks are enabled for the shell tool. See
+the [configuration reference and coverage
+limits](configuration.md#indirectexecution--indirect-execution-prevention).
+
 Each eligible call receives a risk level (`none`, `low`, `medium`, `high`,
 `critical`) and a recommendation (`allow`, `warn`, `block`) based on configured
 thresholds. A model `block`/`warn` verdict is a floor and is not downgraded by a
