@@ -414,6 +414,14 @@ export interface LoadConfigOptions {
   inlineConfig?: unknown
 }
 
+export function configPaths(projectDir: string): [string, string] {
+  const homeDir = process.env.HOME || process.env.USERPROFILE || "~"
+  return [
+    join(homeDir, ".config", "opencode", "opencode-warden.json"),
+    join(projectDir, ".opencode", "opencode-warden.json"),
+  ]
+}
+
 export function loadConfig(
   projectDir: string,
   options?: LoadConfigOptions,
@@ -423,18 +431,7 @@ export function loadConfig(
   // Start with defaults
   let config: SecurityGuardConfig = structuredClone(DEFAULT_CONFIG)
 
-  const homeDir = process.env.HOME || process.env.USERPROFILE || "~"
-  const globalConfigPath = join(
-    homeDir,
-    ".config",
-    "opencode",
-    "opencode-warden.json",
-  )
-  const projectConfigPath = join(
-    projectDir,
-    ".opencode",
-    "opencode-warden.json",
-  )
+  const [globalConfigPath, projectConfigPath] = configPaths(projectDir)
 
   // Layer 1 (+2) presence check. A skipped global config is not a source at
   // all (test isolation), but the project path is always checked.

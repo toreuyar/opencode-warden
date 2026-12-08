@@ -526,22 +526,22 @@ const FAIL_CLOSED_LABEL = "Warden configuration failure"
 export const FAIL_CLOSED_MESSAGES = {
   permission:
     "Warden: Permission denied — Warden configuration is invalid. " +
-    "Fix the configuration and restart OpenCode.",
+    "Fix the configuration; Warden reloads it automatically.",
   tool:
     "Security Guard: Warden configuration is invalid. Tool execution is blocked " +
-    "until the configuration is fixed and OpenCode is restarted.",
+    "until the configuration is fixed and automatically reloaded.",
   session:
     "Security Guard: Warden configuration is invalid. Session prompts and model " +
-    "requests are blocked until the configuration is fixed and OpenCode is restarted.",
+    "requests are blocked until the configuration is fixed and automatically reloaded.",
   shell:
     "Security Guard: Warden configuration is invalid. Shell creation is blocked " +
-    "until the configuration is fixed and OpenCode is restarted.",
+    "until the configuration is fixed and automatically reloaded.",
   output:
     "[BLOCKED] Warden configuration is invalid — output withheld. " +
-    "Fix the configuration and restart OpenCode.",
+    "Fix the configuration; Warden reloads it automatically.",
   error:
     "Security Guard: Warden configuration is invalid — tool error details withheld. " +
-    "Fix the configuration and restart OpenCode.",
+    "Fix the configuration; Warden reloads it automatically.",
 } as const
 
 type LooseHook = (

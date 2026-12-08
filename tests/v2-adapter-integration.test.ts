@@ -648,9 +648,9 @@ describe("setup() integration", () => {
       expect(typeof cleanup).toBe("function")
       expect(errors.join("\n")).toContain("(inline)")
       expect(errors.join("\n")).not.toContain(SECRET)
-      expect(calls.transforms).toBe(0)
+      expect(calls.transforms).toBe(1) // stable, empty transform permits recovery
       expect(calls.synthetic).toBe(0)
-      expect(calls.subscribe).toBe(0)
+      expect(calls.subscribe).toBe(1) // single surviving subscription permits recovery
       expect(fetchCalls).toBe(0)
       expect(hooks.has("permission.evaluate")).toBe(true)
       expect(hooks.has("session.context")).toBe(true)
@@ -709,9 +709,9 @@ describe("setup() integration", () => {
       expect(errors.join("\n")).not.toContain(SECRET)
 
       // No normal components/tools/providers are constructed on this path.
-      expect(calls.transforms).toBe(0)
+      expect(calls.transforms).toBe(1) // stable, empty transform permits recovery
       expect(calls.synthetic).toBe(0)
-      expect(calls.subscribe).toBe(0)
+      expect(calls.subscribe).toBe(1) // single surviving subscription permits recovery
       // No ProviderChain health check or other outbound LLM capability.
       expect(fetchCalls).toBe(0)
 
@@ -752,7 +752,7 @@ describe("setup() integration", () => {
         "session.experimental.ws.send",
         "shell.create.before",
       ]) {
-        expect(() => hooks.get(key)!.callback({})).toThrow(/Security Guard: Warden configuration is invalid/)
+        await expect(hooks.get(key)!.callback({})).rejects.toThrow(/Security Guard: Warden configuration is invalid/)
       }
 
       const failed = {

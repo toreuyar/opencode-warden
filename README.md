@@ -75,6 +75,11 @@ after adding it. OpenCode 1.x users should use [Warden 1.3.0](#install-warden-13
 
 Place this file at `.opencode/opencode-warden.json` in your project root or `~/.config/opencode/opencode-warden.json` for global settings.
 
+**Live configuration (next release):** saving either Warden config file applies
+changes automatically, without restarting OpenCode. Invalid saves activate
+lockdown; correcting the file restores protection automatically. See
+[live reload behavior](docs/configuration.md#live-configuration-reload).
+
 Use the [configuration reference](docs/configuration.md) for provider credentials,
 rules, and overrides, or start from [the complete example](opencode-warden.example.json).
 

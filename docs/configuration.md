@@ -23,6 +23,62 @@ Warden loads configuration from three layers, each deep-merging into the previou
 
 **Project config** is ideal for project-specific overrides — additional blocked paths, allowlisted files, project-specific tools to monitor.
 
+### Live configuration reload
+
+**Next release; not included in published 2.2.0.** Warden watches both
+`~/.config/opencode/opencode-warden.json` and
+`<project>/.opencode/opencode-warden.json` automatically. No new option is
+required. Parent-directory watches handle editor atomic replacements and files
+created after startup. A one-second content reconciliation detects missed events,
+missing directories, and changes to symlink targets. Enforcement hooks also
+check source freshness on entry and exit.
+
+Relevant changes immediately put the installed guards into a fail-closed
+transition. Saves are coalesced for approximately 150 ms, then the configuration
+is loaded, validated and activated as a new runtime generation. Detection rules,
+provider settings/queues, prompts, redaction, file policy, environment policy,
+logging and tool visibility all use the new generation. This is near-immediate,
+not a zero-latency filesystem guarantee.
+
+- **Invalid or unreadable present source:** lockdown, not last-known-good
+  authorization. Fixing the file automatically recovers, including after invalid
+  startup configuration. Watcher errors are retried while independent content
+  reconciliation continues to validate sources.
+- **Deleted source:** existing precedence applies again: defaults → global →
+  project; inline options apply only when neither file exists. Inline options
+  themselves remain managed by OpenCode's configuration/plugin lifecycle.
+- **In-flight work:** old evaluations are cancelled; stale approvals and output
+  cannot pass a generation change. Already-started commands cannot be undone.
+  Side-effecting tool calls are never automatically replayed.
+- **Session state:** statistics and agent-written-file provenance survive.
+  Temporary allowlists, evaluation deduplication/history, and in-memory
+  `security_rules` edits are reset. Persist custom rules in configuration to
+  retain them across reloads.
+- **Host tool snapshots:** `ctx.tool.reload()` updates future registries without
+  changing transform order. Existing snapshots remain host-owned, but Warden's
+  guards and custom-tool executors enforce current policy.
+- **Session permissions:** Warden removes only tracked insertions when the
+  ruleset is unchanged and no external permission change has been observed.
+  Ambiguous ownership preserves the old deny and increments the pending
+  reconciliation count. Such a deny may still block access after relaxing
+  Warden config; inspect the session permissions and explicitly remove it if
+  appropriate. The host has neither ownership metadata nor compare-and-set;
+  reconciliation is conservative and is not atomic.
+
+The full dashboard and `security_config` show the applied revision, last reload
+time, and pending permission reconciliation count. During lockdown, tools are
+blocked too; fixed server-log messages report reload/lockdown state. Reload
+diagnostics never include configuration values or content fingerprints.
+
+Verification: automated tests cover invalid saves/recovery, source precedence,
+stale output, active inference cancellation, superseded builds and permission
+ownership. A bounded isolated **OpenCode 2.3.2** probe verified blocking and
+restoring the `read` tool through real registry reloads. `ctx.tool.reload()` is
+also present in the published 2.0.18 SDK; this feature was not runtime-probed on
+2.0.18. Run `bun run build` followed by
+`bun scripts/config-reload-probe.ts` for the opt-in local host probe, which uses
+isolated configuration and a synthetic loopback model.
+
 ### Runtime compatibility
 
 Warden's plugin version is independent of the OpenCode host version. This
@@ -236,8 +292,9 @@ registration: increasing capacity admits waiting work immediately; decreasing
 it lets active requests finish before admitting more. Reducing queue capacity
 affects new arrivals, not already admitted waiters. No process restart is
 required. There is no coordination across separate processes.
-After editing Warden's JSON, reload the plugin configuration so Warden rereads
-it; the queue updates when the new plugin setup registers its providers.
+In the next release, edits to Warden's JSON are watched automatically. Provider
+limits update as the new runtime activates. Warden 2.2.0 still requires a plugin
+configuration reload.
 
 Queue wait does **not** consume the provider's HTTP/inference `timeout`. Every
 waiter has its own deadline and promise; expired entries are removed. Success,

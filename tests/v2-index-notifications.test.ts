@@ -261,7 +261,7 @@ describe("index notification wiring", () => {
       expect(fake.hooks.has("permission.evaluate")).toBe(true)
       expect(fake.hooks.has("tool.execute.before")).toBe(true)
       expect(fake.hooks.has("session.context")).toBe(true)
-      expect(fake.calls.transforms).toBe(0)
+      expect(fake.calls.transforms).toBe(1) // empty stable transform permits recovery
     } finally {
       if (cleanup) await cleanup()
     }

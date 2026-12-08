@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from "path"
 import type { DiagnosticLogger } from "../audit/diagnostic-logger.js"
-import type { PermissionRule, SecurityGuardConfig } from "../types.js"
+import type { ConfigRuntimeShared, PermissionRule, SecurityGuardConfig } from "../types.js"
 import { isPathBlockedForMode } from "../utils/paths.js"
 import { canonicalToolName, toolNameAliases } from "../utils/tool-compat.js"
 
@@ -156,11 +156,11 @@ export function buildSessionDenyRules(
 }
 
 function ruleKey(rule: PermissionRule): string {
-  return `${rule.action}\u0000${rule.resource}\u0000${rule.effect}`
+  return JSON.stringify([rule.action, rule.resource, rule.effect])
 }
 
 function rulesFingerprint(rules: ReadonlyArray<PermissionRule>): string {
-  return rules.map((rule) => ruleKey(rule)).join("\n")
+  return JSON.stringify(rules.map(ruleKey))
 }
 
 /**
@@ -206,6 +206,8 @@ export function mergePermissionRules(
 }
 
 export interface SessionPermissionSyncDeps {
+  ownership?: ConfigRuntimeShared["permissionOwnership"]
+  ownershipReliable?: () => boolean
   config: SecurityGuardConfig
   projectDir?: string
   diagnosticLogger: DiagnosticLogger | null
@@ -227,6 +229,8 @@ export interface SessionPermissionSyncDeps {
 }
 
 export interface SessionPermissionSync {
+  externalChange: (sessionID: string) => void
+  dispose: () => Promise<void>
   /**
    * Synchronize one session's narrowing rules. Concurrent calls share the same
    * in-flight promise. Failures resolve `false`, are logged as non-authoritative,
@@ -252,10 +256,12 @@ export function createSessionPermissionSync(
 ): SessionPermissionSync {
   const denyRules = buildSessionDenyRules(deps.config, deps.projectDir)
   const syncs = new Map<string, Promise<boolean>>()
+  const pending = new Set<Promise<boolean>>()
+  let disposed = false
 
   const sync = (sessionID: string): Promise<boolean> => {
-    if (!sessionID) return Promise.resolve(false)
-    if (denyRules.length === 0) return Promise.resolve(true)
+    if (!sessionID || disposed) return Promise.resolve(false)
+    if (denyRules.length === 0 && !deps.ownership?.has(sessionID)) return Promise.resolve(true)
 
     const inFlight = syncs.get(sessionID)
     if (inFlight) return inFlight
@@ -270,9 +276,17 @@ export function createSessionPermissionSync(
           return false
         }
 
-        const merged = mergePermissionRules(current, denyRules)
+        if (disposed) return false
+        const owned = deps.ownership?.get(sessionID)
+        if (owned && deps.ownershipReliable?.() === false) owned.ambiguous = true
+        if (owned && rulesFingerprint(current) !== rulesFingerprint(owned.written)) owned.ambiguous = true
+        // Only retire exact insertions whose whole ruleset is still unchanged.
+        // Any observed foreign mutation abandons ownership, never user rules.
+        const removable = owned && !owned.ambiguous ? new Set(owned.added.map(ruleKey)) : new Set<string>()
+        const baseline = current.filter((rule) => !removable.has(ruleKey(rule)))
+        const merged = mergePermissionRules(baseline, denyRules)
         const added = merged.length - current.length
-        if (added > 0) {
+        if (rulesFingerprint(merged) !== rulesFingerprint(current)) {
           // The host API has no compare-and-set. Re-read immediately before
           // writing and abandon this attempt if the host changed the ruleset in
           // the meantime. This narrows the race window but is NOT atomic: a
@@ -281,7 +295,7 @@ export function createSessionPermissionSync(
           // authoritative and the next `session.permissions` invalidation
           // re-merges host changes.
           const latest = await deps.getSessionPermissions(sessionID)
-          if (latest === null) return false
+          if (latest === null || disposed) return false
           if (rulesFingerprint(latest) !== rulesFingerprint(current)) {
             deps.debugLog?.(
               `Session permission sync: concurrent host change for ${sessionID}; deferring update`,
@@ -289,7 +303,21 @@ export function createSessionPermissionSync(
             return false
           }
 
-          await deps.updateSessionPermissions(sessionID, merged)
+          const existingKeys = new Set(baseline.map(ruleKey))
+          const entry = {
+            written: merged.map((rule) => ({ ...rule })),
+            added: merged.filter((rule) => !existingKeys.has(ruleKey(rule))),
+            ambiguous: (owned?.ambiguous ?? false) || deps.ownershipReliable?.() === false,
+            pendingSelfEvents: (owned?.pendingSelfEvents ?? 0) + 1,
+          }
+          deps.ownership?.set(sessionID, entry)
+          try {
+            await deps.updateSessionPermissions(sessionID, merged)
+          } catch (error) {
+            entry.pendingSelfEvents = Math.max(0, entry.pendingSelfEvents - 1)
+            entry.ambiguous = true
+            throw error
+          }
           deps.diagnosticLogger?.info(
             `Session permission sync: added ${added} deny rule(s) for ${sessionID}`,
           )
@@ -314,7 +342,9 @@ export function createSessionPermissionSync(
     })()
 
     syncs.set(sessionID, promise)
+    pending.add(promise)
     void promise.then((ok) => {
+      pending.delete(promise)
       if (!ok && syncs.get(sessionID) === promise) syncs.delete(sessionID)
     })
     return promise
@@ -325,5 +355,20 @@ export function createSessionPermissionSync(
     syncs.delete(sessionID)
   }
 
-  return { sync, forget, rules: denyRules }
+  return {
+    sync, forget, rules: denyRules,
+    externalChange(sessionID) {
+      const entry = deps.ownership?.get(sessionID)
+      if (entry) {
+        entry.pendingSelfEvents = 0
+        entry.ambiguous = true
+      }
+      forget(sessionID)
+    },
+    async dispose() {
+      disposed = true
+      await Promise.allSettled([...pending])
+      syncs.clear()
+    },
+  }
 }

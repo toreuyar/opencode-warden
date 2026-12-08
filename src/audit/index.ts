@@ -88,6 +88,7 @@ export class AuditLogger {
   }
 
   destroy(): void {
+    this.enabled = false
     this.fileLogger?.destroy()
   }
 }

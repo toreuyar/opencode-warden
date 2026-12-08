@@ -1,4 +1,7 @@
 import { Plugin } from "@opencode/plugin"
+import { setupConfigReload } from "./config/runtime.js"
+import { registerProviderQueues } from "./llm/request-queue.js"
+import type { ConfigRuntimeShared } from "./types.js"
 import { join } from "path"
 import { loadConfig } from "./config/index.js"
 import { createDetectionEngine } from "./detection/index.js"
@@ -182,12 +185,11 @@ const sessionIDFromEvent = (event: unknown): string => {
   return ""
 }
 
-export default Plugin.define({
-  id: "opencode-warden",
-  async setup(ctx) {
+async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
     let notificationsEnabled = false
     let notificationBridge: WardenNotificationBridge | null = null
     let disposeResources: (() => void) | null = null
+    let disposeAudit: (() => void) | null = null
 
     try {
       const directory = ctx.location.directory
@@ -308,6 +310,7 @@ export default Plugin.define({
 
     // ─── Create Audit Logger ───
     const auditLogger = new AuditLogger(resolvedAuditConfig, client)
+    disposeAudit = () => auditLogger.destroy()
 
     // ─── Create Diagnostic Logger (independent of LLM) ───
     let diagnosticLogger: DiagnosticLogger | null = null
@@ -337,6 +340,7 @@ export default Plugin.define({
     let outputTextTriage: OutputTextTriageEvaluator | null = null
     const providerChains: ProviderChain[] = []
     const requestLifecycle = createRequestLifecycle()
+    shared.cancel.push(() => requestLifecycle.dispose())
     disposeResources = () => {
       requestLifecycle.dispose()
       for (const chain of providerChains) chain.dispose()
@@ -351,6 +355,11 @@ export default Plugin.define({
     const makeChain = (component: "outputSanitizer" | "safetyEvaluator" | "outputTriage" | "outputTextTriage") => {
       const chain = new ProviderChain(config.llm[component].providers, debugLog, llmChatLogger, `${directory}:${component}`)
       providerChains.push(chain)
+      shared.cancel.push(() => {
+        shared.queueHolds.push(registerProviderQueues(
+          config.llm[component].providers, `${directory}:reload-hold:${component}`,
+        ))
+      })
       return chain
     }
 
@@ -389,6 +398,8 @@ export default Plugin.define({
         outputTextTriage = new OutputTextTriageEvaluator(config.llm.outputTextTriage, textTriageChain, debugLog)
       }
 
+      // Start health requests only after the generation becomes active.
+      shared.activate.push(() => {
       // Health check (non-blocking — don't block plugin startup)
       runEvaluation("__health__", () => sanitizerChain!.healthCheck()).then((healthy) => {
         if (!healthy) {
@@ -419,6 +430,7 @@ export default Plugin.define({
       if (outputTextTriage) {
         outputTextTriage.healthCheck().catch(() => {})
       }
+      })
     }
 
     // ─── Session-Scoped State ───
@@ -436,7 +448,6 @@ export default Plugin.define({
     }
 
     const sessions = new Map<string, SessionSecurityState>()
-    let latestSessionID = "__default__"
 
     // TTL: sessions whose lastAccessed is older than this are eligible for sweep.
     // 24h is well beyond any reasonable "user stepped away" window — even full
@@ -446,14 +457,28 @@ export default Plugin.define({
     const SESSION_SWEEP_INTERVAL_MS = 60 * 60 * 1000 // hourly
 
     const createSessionState = (sessionID: string): SessionSecurityState => ({
-      sessionStats: new SessionStats(sessionID === "__default__" ? "" : sessionID),
+      sessionStats: (() => {
+        let stats = shared.stats.get(sessionID)
+        if (!stats) {
+          stats = new SessionStats(sessionID === "__default__" ? "" : sessionID)
+          shared.stats.set(sessionID, stats)
+        }
+        return stats
+      })(),
       toastState: {
         lastToastTime: 0,
         minInterval: 2000, // Max 1 toast per 2 seconds, per session
       },
       sessionAllowlist: new Set<string>(),
       evaluatedCalls: new Set<string>(),
-      writtenFileRegistry: new Map<string, WrittenFileMetadata>(),
+      writtenFileRegistry: (() => {
+        let files = shared.writtenFiles.get(sessionID)
+        if (!files) {
+          files = new Map<string, WrittenFileMetadata>()
+          shared.writtenFiles.set(sessionID, files)
+        }
+        return files
+      })(),
       llmSanitizer: config.llm.enabled && sanitizerChain
         ? new LlmSanitizer(config.llm, sanitizerChain, debugLog)
         : null,
@@ -471,16 +496,19 @@ export default Plugin.define({
         sessions.set(id, state)
       }
       state.lastAccessed = Date.now()
-      latestSessionID = id
+      shared.statsTouched.set(id, state.lastAccessed)
+      shared.latestSessionID = id
       return state
     }
 
-    const getLatestSessionState = () => getSessionState(latestSessionID)
+    const getLatestSessionState = () => getSessionState(shared.latestSessionID)
 
     const resetSessionState = (sessionID: string): void => {
       const id = sessionID || "__default__"
+      shared.stats.delete(id)
+      shared.writtenFiles.delete(id)
       sessions.set(id, createSessionState(id))
-      latestSessionID = id
+      shared.latestSessionID = id
     }
 
     // ─── Create Hooks ───
@@ -574,6 +602,8 @@ export default Plugin.define({
     // `session.permissions` invalidation re-merges host changes on the next
     // sync; this is best-effort, never claimed as atomic.
     const sessionPermissionSync = createSessionPermissionSync({
+      ownership: shared.permissionOwnership,
+      ownershipReliable: () => shared.ownershipReliable,
       config,
       projectDir: directory,
       diagnosticLogger,
@@ -697,13 +727,25 @@ export default Plugin.define({
     const sweepTimer = setInterval(() => {
       try {
         const swept = sweepStaleSessions(sessions, Date.now(), SESSION_TTL_MS)
+        for (const [id, touched] of shared.statsTouched) {
+          if (Date.now() - touched > SESSION_TTL_MS) {
+            shared.stats.delete(id)
+            shared.statsTouched.delete(id)
+            shared.writtenFiles.delete(id)
+            shared.permissionOwnership.delete(id)
+            if (shared.latestSessionID === id) shared.latestSessionID = "__default__"
+          }
+        }
         if (swept.length > 0) {
           for (const sessionID of swept) {
             requestLifecycle.cancel(sessionID)
             sessionPermissionSync.forget(sessionID)
+            shared.stats.delete(sessionID)
+            shared.writtenFiles.delete(sessionID)
+            shared.permissionOwnership.delete(sessionID)
           }
           diagnosticLogger?.info(`Session TTL sweep: removed ${swept.length} stale session(s)`, { swept })
-          if (swept.includes(latestSessionID)) latestSessionID = "__default__"
+          if (swept.includes(shared.latestSessionID)) shared.latestSessionID = "__default__"
         }
       } catch {
         // Sweep must never crash the runtime
@@ -713,15 +755,13 @@ export default Plugin.define({
     if (typeof sweepTimer.unref === "function") sweepTimer.unref()
 
     // ─── Event Subscription (session lifecycle state resets) ───
-    const eventController = new AbortController()
     const disposeLlm = disposeResources
     disposeResources = () => {
       disposeLlm?.()
       clearInterval(sweepTimer)
-      eventController.abort()
     }
-    void (async () => {
-      for await (const event of ctx.event.subscribe({ signal: eventController.signal })) {
+    shared.onEvent = (raw) => {
+      const event = asRecord(raw)
         try {
           if (event.type === "session.created") {
             const sessionID = sessionIDFromEvent(event)
@@ -737,25 +777,27 @@ export default Plugin.define({
             const sessionID = sessionIDFromEvent(event)
             requestLifecycle.cancel(sessionID)
             sessionPermissionSync.forget(sessionID)
+            shared.stats.delete(sessionID)
+            shared.statsTouched.delete(sessionID)
+            shared.writtenFiles.delete(sessionID)
+            shared.permissionOwnership.delete(sessionID)
             if (sessionID && sessions.delete(sessionID)) {
               diagnosticLogger?.info(`Session deleted: removed state for ${sessionID}`)
-              if (latestSessionID === sessionID) latestSessionID = "__default__"
+              if (shared.latestSessionID === sessionID) shared.latestSessionID = "__default__"
             }
           } else if (event.type === "session.status" && asRecord(asRecord(event.data).status).type === "idle") {
             requestLifecycle.cancel(sessionIDFromEvent(event))
           } else if (event.type === "session.permissions") {
-            // The host replaced the session ruleset. Invalidate the cache so
-            // the next lazy sync re-reads it and re-appends Warden's rules
-            // (which also avoids clobbering host additions next time). Our own
-            // update emits this once; the follow-up read finds the rules
-            // already present and performs no second update.
+            // Ownership invalidation (distinguishing Warden's own update from
+            // external host writes) is handled by the surviving event
+            // subscription in config/runtime.ts. Invalidate the sync cache so
+            // the next lazy sync re-reads and re-merges host changes.
             sessionPermissionSync.forget(sessionIDFromEvent(event))
           }
         } catch {
           // Non-critical — event handler must never crash the runtime
         }
-      }
-    })().catch(() => {})
+    }
 
     // ─── Register V2 Hooks ───
 
@@ -1071,9 +1113,16 @@ export default Plugin.define({
     })
 
       // ─── Cleanup ───
-      return () => {
-        disposeResources?.()
-        void bridge.dispose()
+      shared.ready = true
+      // Reconcile known sessions even if the new policy has no deny rules.
+      for (const sessionID of shared.permissionOwnership.keys()) {
+        await sessionPermissionSync.sync(sessionID)
+      }
+      return async () => {
+         disposeResources?.()
+         await sessionPermissionSync.dispose()
+         disposeAudit?.()
+         await bridge.dispose()
       }
     } catch {
       // Any unexpected setup exception must never leave the host running with
@@ -1083,6 +1132,7 @@ export default Plugin.define({
       notificationsEnabled = false
       try {
         disposeResources?.()
+        disposeAudit?.()
       } catch {
         /* cleanup failure is non-critical */
       }
@@ -1102,5 +1152,9 @@ export default Plugin.define({
       }
       return () => {}
     }
-  },
+}
+
+export default Plugin.define({
+  id: "opencode-warden",
+  setup: (ctx) => setupConfigReload(ctx, createRuntime),
 })

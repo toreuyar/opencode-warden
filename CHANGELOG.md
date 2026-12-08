@@ -4,6 +4,24 @@ All notable user-facing changes to OpenCode Warden are recorded here. The
 project follows [Semantic Versioning](https://semver.org/). Release notes for
 versions before 2.0.0 are available in the git history and release tags.
 
+## [Unreleased]
+
+### Added
+
+- Automatically watch global and project Warden configuration files. Stable
+  saves rebuild configuration-dependent components and refresh the tool registry
+  without restarting OpenCode or re-registering enforcement hooks.
+- Fail-closed reload transitions, invalid-save lockdown, and automatic recovery
+  after correcting configuration, including initially invalid configurations.
+- Cancel retired evaluations and reject stale approvals/output. Preserve session
+  statistics and written-file provenance; reset temporary overrides, evaluator
+  histories, deduplication and in-memory custom detection rules.
+- Reconcile provably owned session deny rules across configuration changes.
+  Ambiguous external permission changes preserve existing rules and are reported
+  as pending reconciliation instead of deleting user policy.
+- Add reload revision/time and pending permission reconciliation to dashboard
+  and configuration tool output, plus a bounded standalone host probe.
+
 ## [2.2.0] — 2026-11-22
 
 **Provider concurrency and resilient LLM requests.** Run parallel coding-agent

@@ -1,3 +1,24 @@
+import type { SessionStats } from "./audit/session-stats.js"
+
+export interface ConfigRuntimeShared {
+  stats: Map<string, SessionStats>
+  statsTouched: Map<string, number>
+  writtenFiles: Map<string, Map<string, WrittenFileMetadata>>
+  latestSessionID: string
+  permissionOwnership: Map<string, {
+    written: PermissionRule[]
+    added: PermissionRule[]
+    ambiguous: boolean
+    pendingSelfEvents: number
+  }>
+  ready: boolean
+  activate: Array<() => void>
+  cancel: Array<() => void>
+  onEvent?: (event: unknown) => void
+  ownershipReliable: boolean
+  queueHolds: Array<{ dispose(): void }>
+}
+
 // ─── SSH Types ───
 
 export type SshCommandType = "ssh" | "scp" | "sftp"

@@ -806,6 +806,34 @@ It intentionally does **not** list every tool description or category (tests enf
 
 ## LLM Integration — `src/llm/`
 
+### Live configuration generations (next release)
+
+`src/config/runtime.ts` installs stable hook wrappers and one tool transform.
+`src/index.ts` supplies the runtime factory through a captured registration
+context: a candidate's hooks/transform are data until activation, never new host
+registrations. Retiring a runtime cancels evaluation scopes immediately, waits
+for outstanding permission-sync writes, disposes providers, and destroys its
+audit logger. Health probes start only at activation. One lifecycle event
+subscription survives transitions and tracks ownership/session deletion even
+during reload. Hooks check generation and source freshness before returning; stale
+permission approvals are denied and stale outputs are withheld.
+
+`src/config/watcher.ts` watches nearest existing parent directories and reconciles
+content every second. Fingerprints remain in memory. A fixed 150 ms coalescing
+window cannot be extended by repeated saves. Source changes also invalidate the
+runtime synchronously at hook entry/exit. Build and registry-refresh failures
+leave the installed wrappers in lockdown, with source watching retained for
+configuration recovery; host registration failures require host/plugin repair.
+
+Shared state preserves statistics and written-file provenance, with TTL/deletion
+cleanup. Policy-dependent state is recreated. Permission ownership tracks exact
+insertions and the last complete written ruleset. Observed external events or a
+different ruleset abandon removal ownership. Reconciliation never removes an
+ambiguous rule, and the existing lack of host compare-and-set remains a limit.
+Already captured custom tool executors look up the current definition instead
+of retaining stale closures. The published 2.0.18 SDK includes `tool.reload`;
+the bounded real-host tool-registry probe used 2.3.2.
+
 ### Provider admission and retry scheduling
 
 `request-queue.ts` keeps a process-wide registry under a global symbol. Every

@@ -185,6 +185,34 @@ Hook ordering across plugins is registration order; there is no priority API. Wa
 
 ## Critical Concepts
 
+### Live configuration reload
+
+The next release uses `src/config/runtime.ts` to install stable wrappers and
+capture each runtime factory's handlers/transform. Do not directly re-register
+host hooks on config edits. `src/config/watcher.ts` checks global/project source
+content through parent watches, one-second reconciliation, and hook-boundary
+freshness checks. A detected change invalidates the generation immediately;
+150 ms coalescing happens behind a fail-closed gate.
+
+Invalid sources/build failures mean lockdown, never last-known-good operation.
+Valid corrections recover automatically, including invalid startup. Cancel
+retired scopes and check generation at exit; stale success must not approve or
+release output. Preserve statistics/written-file provenance; invalidate
+allowlists, evaluator history, dedup and runtime-only patterns. Health checks
+start at activation; one lifecycle event subscription survives transitions.
+Dispose candidate/old resources
+and never let stale provider disposal remove a newer registration.
+
+Refresh the tool registry through `ctx.tool.reload()` without changing transform
+order. Old tool snapshots must route through current guards/executors. Session
+deny ownership is conservative: remove only tracked insertions in an unchanged
+ruleset with no observed external change; ambiguous entries remain and are
+reported as pending reconciliation. The host still has no ownership IDs/CAS.
+Do not claim atomic permission reconciliation or unconditional removal of old
+session denies. The opt-in `scripts/config-reload-probe.ts` uses an isolated
+host and synthetic loopback model; bounded tool-registry verification used
+OpenCode 2.3.2, not the 2.0.18 supported floor.
+
 ### Hook System
 
 All hooks follow the **factory pattern**: a `createXxx(deps)` function that takes a dependencies object and returns an `async (input, output) => void` closure. The closure closes over shared mutable state.
