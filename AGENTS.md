@@ -374,6 +374,13 @@ This is intentional. Do not add error logging to these catches. The V2 entrypoin
 Two configurable action modes control behavior:
 
 **Input safety (`llm.safetyEvaluator.actionMode`):**
+For primary tool evaluation, combine static path and LLM review requirements
+before issuing a single `warden_tool_review` assertion. The default inclusive
+floors are medium/warn, high/ask, critical/block. Mandatory review and hard
+threshold blocks cannot be downgraded in warn mode. Non-interactive review
+denies. Never replay a reply onto a later native permission or tool call.
+Associated user text is private intent data, not proof of approval.
+
 - `"block"` (default): Throw Error to block dangerous calls
 - `"permission"`: Use OpenCode's permission system — deny on block, ask on warn, allow on allow. If the permission hook does not fire, `tool.execute.before` falls back to `"block"` semantics
 - `"warn"`: Show a warning and allow a genuine risky call to proceed — **but evaluator failure still throws**

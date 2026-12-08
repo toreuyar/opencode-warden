@@ -283,6 +283,36 @@ describe("file source precedence", () => {
 })
 
 describe("invalid and unreadable file sources fail closed", () => {
+  test("invalid interactive value fails closed instead of using inline options", () => {
+    const dir = makeProjectDir()
+    writeProjectConfig(dir, { interactive: "false" })
+    const result = loadConfig(dir, { skipGlobalConfig: true, inlineConfig: { interactive: true } })
+    expect(result.failure?.source).toBe("project")
+    expect(result.failure?.failClosed).toBe(true)
+    expect(result.failure?.issues.map(issue => issue.path)).toContain("interactive")
+    expect(result.config.interactive).toBe(false)
+  })
+
+  test("resolves missing interactive to false and retains explicit true", () => {
+    const dir = makeProjectDir()
+    const options = { skipGlobalConfig: true }
+    expect(loadConfig(dir, options).config.interactive).toBe(false)
+    writeProjectConfig(dir, { interactive: true })
+    const explicit = loadConfig(dir, options)
+    expect(explicit.failure).toBeNull()
+    expect(explicit.config.interactive).toBe(true)
+  })
+
+  test.each([true, false])("rejects the old nonInteractive key instead of defaulting to interactive (%s)", (value) => {
+    const dir = makeProjectDir()
+    writeProjectConfig(dir, { nonInteractive: value, interactive: true })
+    const result = loadConfig(dir, { skipGlobalConfig: true })
+    expect(result.failure?.failClosed).toBe(true)
+    expect(result.failure?.issues).toContainEqual({
+      path: "nonInteractive", code: "obsolete_key", message: "replace with interactive and invert the boolean value",
+    })
+  })
+
   test("returns a failure signal instead of throwing during plugin setup", () => {
     const dir = makeProjectDir()
     mkdirSync(join(dir, ".opencode"), { recursive: true })

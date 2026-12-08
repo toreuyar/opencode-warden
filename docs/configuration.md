@@ -23,6 +23,51 @@ Warden loads configuration from three layers, each deep-merging into the previou
 
 **Project config** is ideal for project-specific overrides — additional blocked paths, allowlisted files, project-specific tools to monitor.
 
+### Tool-call approval (unreleased)
+
+`interactive` is a top-level Warden setting. By default (`false`), a call
+requiring review is blocked without prompting. Set `"interactive": true` to
+enable one-time approval in OpenCode 2.3.2.
+
+With default thresholds, routine maintenance (`medium`) can proceed with a
+warning. A bounded outage (`high`) can require approval; a prohibited
+operation at the same level stays blocked. A `critical` call always blocks.
+Warden combines static and LLM review requirements **after evaluation** and
+asks once for that invocation. Choose **once** to proceed. Rejection,
+interruption, an unavailable review mechanism or evaluator failure cannot
+authorize the call. An identical later invocation starts over. OpenCode's
+own permission rules can independently ask or deny.
+
+On OpenCode 2.3.2, the safety evaluator and configured fallbacks can receive
+the associated user message **verbatim** to distinguish requested work from
+unrequested effects. Attachment contents are not supplied. If the message
+cannot be associated reliably or is too large, evaluation continues using
+the operation itself. The message is context, not approval.
+
+### Version 2 path rules (unreleased)
+
+An unversioned config or `"version": 1` keeps the legacy path lists. V2
+requires a V2 global file and, if present, a V2 project file. Mixed versions
+lock down. V2 replaces `blockedFilePaths`, `writeProtectedPaths` and
+`whitelistedPaths` with `pathRules`; **it does not append the built-in legacy
+path lists**. Translate and review your whole path policy before switching.
+Existing configs are not rewritten automatically.
+
+Example entries **within** a V2 `pathRules` object:
+
+```json
+{
+  "**/.env": { "read": "block", "write": "block" },
+  "**/deployment.yaml": { "write": "ask" }
+}
+```
+
+For each read or write, Warden checks project entries first, then global
+entries, in declaration order. The first matching entry that specifies the
+requested action wins. An `allow` or no match adds no path restriction; all
+other checks still apply. On surfaces without attributable tool approval
+(including the global shell-spawn backstop), a path `ask` denies.
+
 ### Live configuration reload
 
 **Next release; not included in published 2.2.0.** Warden watches both
@@ -364,7 +409,7 @@ the provider registration during reload.
 
 With `maxAttempts` set, transport/timeouts, empty answers, invalid verdicts,
 HTTP 429, and transient server errors retry before fallback. Genuine
-allow/warn/block verdicts are final, never retry triggers. Permanent HTTP errors
+allow/warn/ask/block verdicts are final, never retry triggers. Permanent HTTP errors
 (400, 401, 402, 403, 404, 405, 413, 422) skip retries. Configured exhaustion
 cooldown starts after attempts are exhausted.
 
@@ -405,7 +450,8 @@ OpenCode host runtime certification.
 |---|---|---|---|
 | `safetyEvaluator.enabled` | `boolean` | `true` | Enable LLM-based safety evaluation |
 | `safetyEvaluator.tools` | `string[]` | `["shell", "write", "edit", "patch", "read", "webfetch"]` | Tools to evaluate for safety. Legacy `bash` is accepted as an alias for `shell`. |
-| `safetyEvaluator.blockThreshold` | `RiskLevel` | `"high"` | Block calls at or above this risk level |
+| `safetyEvaluator.blockThreshold` | `RiskLevel` | `"critical"` | Block calls at or above this risk level, even in warn mode |
+| `safetyEvaluator.askThreshold` | `RiskLevel` | `"high"` | At or above this level, require approval or block; non-interactive calls cannot be approved. The block threshold takes precedence. |
 | `safetyEvaluator.warnThreshold` | `RiskLevel` | `"medium"` | Warn at or above this risk level |
 | `safetyEvaluator.bypassedCommands` | `string[]` | `["git status", "ls", "pwd", ...]` | Command prefixes that skip safety evaluation. Bypass is disqualified (evaluation forced) when the command contains an execution primitive (`eval`, `sh -c`, `$(...)`, `find -exec`, …), an unquoted shell comment (`#`), or a credential-surface / verdict-forgery finding (metadata endpoints, docker.sock, service-account tokens, embedded `Safe:/Risk Level:/Recommendation:` text). |
 | `safetyEvaluator.systemPrompt` | `string` | `""` | Custom system prompt (empty = built-in default) |
@@ -419,7 +465,7 @@ Action modes:
 |---|---|
 | `"block"` | Auto-block dangerous calls by throwing an error — the AI sees the block reason and can inform the user |
 | `"permission"` | Integrate with OpenCode's permission system — deny on block, ask on warn, allow on allow, fall back to `"block"` if the permission hook doesn't fire |
-| `"warn"` | Allow a genuine risky call to proceed after a warning — but an evaluator outage still blocks (fail-closed) |
+| `"warn"` | May warn and proceed below the mandatory review/block floors. Required review, hard threshold blocks and evaluator failures are not downgraded. |
 
 #### Shell complexity precheck
 
@@ -704,7 +750,8 @@ This example shows the commonly used options with explanatory comments. In pract
     "safetyEvaluator": {
       "enabled": true,
       "tools": ["shell", "write", "edit", "patch", "read", "webfetch"],
-      "blockThreshold": "high",
+      "blockThreshold": "critical",
+      "askThreshold": "high",
       "warnThreshold": "medium",
       "bypassedCommands": [
         "git status",

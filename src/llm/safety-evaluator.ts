@@ -28,7 +28,9 @@ import {
   stripSudo,
 } from "../utils/command-patterns.js"
 import { hasStaticFindings } from "./static-findings.js"
-import { tryParseJsonObject } from "../utils/json-repair.js"
+import { parseUniqueJsonObject, tryParseJsonObject } from "../utils/json-repair.js"
+import type { SafetyIntentContext } from "../types.js"
+import { UNAVAILABLE_INTENT, withIntent } from "./intent-context.js"
 import { canonicalToolName, isToolInList } from "../utils/tool-compat.js"
 import { hasSequentialShellBatch, SHELL_SEQUENCE_BLOCK_REASON, SHELL_SEQUENCE_RETRY } from "../utils/shell-sequence.js"
 import { checkShellComplexity, SHELL_PRECHECK_UNAVAILABLE_MESSAGE, SIMPLIFY_SHELL_MESSAGE } from "./shell-complexity.js"
@@ -307,8 +309,10 @@ export class SafetyEvaluator {
   async evaluate(
     tool: string,
     args: Record<string, unknown>,
+    intent: SafetyIntentContext = UNAVAILABLE_INTENT,
   ): Promise<SafetyEvaluationResult> {
-    const log = this.debugLog
+    const privateIntent = intent.status === "included"
+    const log = privateIntent ? undefined : this.debugLog
     const start = Date.now()
 
     log?.(
@@ -326,12 +330,16 @@ export class SafetyEvaluator {
 
     try {
       const response = await this.providerChain.call(
-        exchange.messages,
-        { componentName: "safety-evaluator", validateResponse: (raw) => this.validateResponse(raw) },
+        withIntent(exchange.messages, intent),
+        {
+          componentName: "safety-evaluator", suppressContentLogging: privateIntent,
+          validateResponse: (raw) => this.validateResponse(raw, privateIntent),
+        },
       )
-      const evaluation = this.parseResponse(response)
+      const evaluation = this.parseResponse(response, privateIntent)
       const result = this.applyThresholds(evaluation)
-      exchange.complete(response, result.recommendation !== "allow")
+      // Do not retain provider prose that may quote the private envelope.
+      if (!privateIntent) exchange.complete(response, result.recommendation !== "allow")
 
       log?.(
         `Safety eval result: riskLevel=${result.riskLevel} recommendation=${result.recommendation} (${Date.now() - start}ms)\nPARSED RESULT:\n${JSON.stringify(result, null, 2)}`,
@@ -339,7 +347,7 @@ export class SafetyEvaluator {
 
       return result
     } catch (err) {
-      this.debugLog?.(
+      log?.(
         `Safety evaluation failed: ${err instanceof Error ? err.message : err}`,
       )
       // Fail closed: block if LLM is unreachable. The failure marker keeps this
@@ -415,7 +423,7 @@ export class SafetyEvaluator {
 
     try {
       const response = await this.providerChain.call(
-        messages,
+        withIntent(messages, UNAVAILABLE_INTENT),
         { componentName: "safety-evaluator-dryrun", validateResponse: (raw) => this.validateResponse(raw) },
       )
       const evaluation = this.parseResponse(response)
@@ -454,8 +462,10 @@ export class SafetyEvaluator {
     filePath: string,
     fileContent: string,
     writtenByAgent: boolean,
+    intent: SafetyIntentContext = UNAVAILABLE_INTENT,
   ): Promise<SafetyEvaluationResult> {
-    const log = this.debugLog
+    const privateIntent = intent.status === "included"
+    const log = privateIntent ? undefined : this.debugLog
     const start = Date.now()
 
     const origin = writtenByAgent
@@ -476,11 +486,14 @@ export class SafetyEvaluator {
 
     try {
       const response = await this.providerChain.call(
-        messages,
-        { componentName: "file-execution-evaluator", validateResponse: (raw) => this.validateResponse(raw) },
+        withIntent(messages, intent),
+        {
+          componentName: "file-execution-evaluator", suppressContentLogging: privateIntent,
+          validateResponse: (raw) => this.validateResponse(raw, privateIntent),
+        },
       )
 
-      const evaluation = this.parseResponse(response)
+      const evaluation = this.parseResponse(response, privateIntent)
       const result = this.applyThresholds(evaluation)
 
       log?.(
@@ -511,8 +524,8 @@ export class SafetyEvaluator {
     this.context.reset()
   }
 
-  private validateResponse(response: string): string {
-    if (this.parseResponse(response).evaluationFailed) {
+  private validateResponse(response: string, privateIntent = false): string {
+    if (this.parseResponse(response, privateIntent).evaluationFailed) {
       throw new Error("Could not parse safety evaluation — invalid verdict")
     }
     return response
@@ -520,15 +533,22 @@ export class SafetyEvaluator {
 
   private applyThresholds(evaluation: SafetyEvaluation): SafetyEvaluationResult {
     const riskOrder = RISK_LEVEL_ORDER[evaluation.riskLevel] || 0
-    const blockOrder = RISK_LEVEL_ORDER[this.config.blockThreshold] || 3
-    const warnOrder = RISK_LEVEL_ORDER[this.config.warnThreshold] || 2
+    const blockOrder = RISK_LEVEL_ORDER[this.config.blockThreshold]
+    const askOrder = RISK_LEVEL_ORDER[this.config.askThreshold]
+    const warnOrder = RISK_LEVEL_ORDER[this.config.warnThreshold]
 
     // The model may raise severity beyond the configured threshold, but it may
     // not lower it: a genuine "block"/"warn" verdict must still follow the
     // configured action mode. (A contradictory low riskLevel cannot turn the
     // model's own block recommendation into `allow`.)
     if (riskOrder >= blockOrder || evaluation.recommendation === "block") {
-      return { ...evaluation, recommendation: "block", safe: false }
+      return {
+        ...evaluation, recommendation: "block", safe: false,
+        ...(riskOrder >= blockOrder || riskOrder >= askOrder ? { reviewThresholdBlocked: true } : {}),
+      }
+    }
+    if (riskOrder >= askOrder || evaluation.recommendation === "ask") {
+      return { ...evaluation, recommendation: "ask", safe: false }
     }
     if (riskOrder >= warnOrder || evaluation.recommendation === "warn") {
       return { ...evaluation, recommendation: "warn", safe: true }
@@ -536,22 +556,40 @@ export class SafetyEvaluator {
     return { ...evaluation, recommendation: "allow", safe: true }
   }
 
-  private parseResponse(response: string): SafetyEvaluationResult {
+  private parseResponse(response: string, privateIntent = false): SafetyEvaluationResult {
+    const log = privateIntent ? undefined : this.debugLog
     // Try parsing with JSON repair (handles unescaped quotes from small LLMs)
     const parsed = tryParseJsonObject(response)
     if (parsed) {
       // A verdict without a valid riskLevel is garbage, not a safe command.
       // `applyThresholds` would otherwise coerce an unknown level to "none"
       // and fail open. Treat it the same as an unparseable response.
-      const rawRiskLevel = parsed.riskLevel
       const rawRecommendation = parsed.recommendation
+      // Threshold promotion must not make a repaired or ambiguous verdict
+      // eligible for approval either.
+      const order = RISK_LEVEL_ORDER[parsed.riskLevel as RiskLevel]
+      const needsStrictReview = rawRecommendation === "ask" ||
+        ((rawRecommendation === "allow" || rawRecommendation === "warn") &&
+          order >= RISK_LEVEL_ORDER[this.config.askThreshold] && order < RISK_LEVEL_ORDER[this.config.blockThreshold])
+      const exactReview = needsStrictReview ? parseUniqueJsonObject(response) : undefined
+      const verdict = exactReview ?? parsed
+      const rawRiskLevel = verdict.riskLevel
       if (
         typeof rawRiskLevel !== "string" ||
         !Object.prototype.hasOwnProperty.call(RISK_LEVEL_ORDER, rawRiskLevel) ||
         typeof rawRecommendation !== "string" ||
-        !["allow", "warn", "block"].includes(rawRecommendation)
+        !["allow", "warn", "ask", "block"].includes(rawRecommendation) ||
+        (needsStrictReview && (
+          !exactReview || exactReview.recommendation !== rawRecommendation || Object.keys(exactReview).length !== 6 ||
+          typeof exactReview.safe !== "boolean" ||
+          !Array.isArray(exactReview.riskDimensions) ||
+          !exactReview.riskDimensions.every((dimension) => typeof dimension === "string" &&
+            Object.hasOwn(RISK_DIMENSION_ALIASES, dimension.trim().toLowerCase())) ||
+          typeof exactReview.explanation !== "string" || !exactReview.explanation.trim() ||
+          typeof exactReview.suggestedAlternative !== "string"
+        ))
       ) {
-        this.debugLog?.(
+        log?.(
           `Safety eval: invalid riskLevel ${JSON.stringify(rawRiskLevel)} / recommendation ${JSON.stringify(rawRecommendation)} — treating response as evaluation failure`,
         )
         return {
@@ -566,16 +604,17 @@ export class SafetyEvaluator {
       }
 
       return {
-        safe: Boolean(parsed.safe),
+        safe: Boolean(verdict.safe),
         riskLevel: rawRiskLevel as RiskLevel,
-        riskDimensions: normalizeRiskDimensions(parsed.riskDimensions),
-        explanation: (parsed.explanation as string) || "",
-        suggestedAlternative: (parsed.suggestedAlternative as string) || "",
+        riskDimensions: normalizeRiskDimensions(verdict.riskDimensions),
+        explanation: privateIntent ? "Safety verdict includes private user context; evaluator details withheld." :
+          (verdict.explanation as string) || "",
+        suggestedAlternative: privateIntent ? "" : (verdict.suggestedAlternative as string) || "",
         recommendation: rawRecommendation as SafetyEvaluation["recommendation"],
       }
     }
 
-    this.debugLog?.(
+    log?.(
       `Safety eval: JSON repair failed — could not parse response:\n${response.substring(0, 500)}`,
     )
 

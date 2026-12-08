@@ -3,7 +3,7 @@ import { join } from "path"
 import type { ZodIssue } from "zod"
 import { DEFAULT_CONFIG } from "./defaults.js"
 import {
-  securityGuardConfigSchema,
+  parseVersionedConfig,
   type SecurityGuardUserConfig,
 } from "./schema.js"
 import type {
@@ -11,9 +11,12 @@ import type {
   ConfigSource,
   ConfigValidationIssue,
   LoadConfigResult,
+  PathRules,
   SecurityGuardConfig,
 } from "../types.js"
 import { normalizeToolList } from "../utils/tool-compat.js"
+import { composePathRuleSources } from "../utils/path-rules.js"
+import { hasDuplicateV2PolicyKeys } from "./config-migration.js"
 
 export type {
   ConfigFailureKind,
@@ -52,6 +55,7 @@ function deepMerge(target: any, source: any): any {
 
 interface LoadedConfigSource {
   config?: SecurityGuardUserConfig
+  pathRules?: PathRules
   failure?: ConfigLoadFailure
 }
 
@@ -77,7 +81,16 @@ function configPathExists(configPath: string): boolean {
 }
 
 function describeZodIssue(issue: ZodIssue): ConfigValidationIssue {
-  const path = issue.path.map((segment) => String(segment)).join(".")
+  if (issue.path.length === 1 && issue.path[0] === "nonInteractive") {
+    return {
+      path: "nonInteractive",
+      code: "obsolete_key",
+      message: "replace with interactive and invert the boolean value",
+    }
+  }
+  const path = issue.path[0] === "pathRules"
+    ? "pathRules" // Selector keys contain configured values.
+    : issue.path.map((segment) => String(segment)).join(".")
   switch (issue.code) {
     case "invalid_type":
       return {
@@ -169,7 +182,7 @@ function validateConfigObject(
   // documented schema semantics and the existing forward-compatibility test.
   // Known keys with invalid types/values are hard failures, so a mistyped
   // `llm.enabled`, endpoint, policy value, etc. can never silently fall back.
-  const result = securityGuardConfigSchema.safeParse(parsed)
+  const result = parseVersionedConfig(parsed)
   if (!result.success) {
     const failure = invalidConfigFailure(
       source,
@@ -180,7 +193,8 @@ function validateConfigObject(
     warnings.push(failureWarning(failure))
     return { failure }
   }
-  return { config: result.data }
+  const { version, pathRules, ...config } = result.data
+  return { config, ...(version === 2 ? { pathRules: pathRules ?? {} } : {}) }
 }
 
 function loadConfigFile(
@@ -213,7 +227,14 @@ function loadConfigFile(
     return { failure }
   }
 
-  return validateConfigObject(parsed, source, configPath, warnings)
+  const validated = validateConfigObject(parsed, source, configPath, warnings)
+  if (validated.pathRules !== undefined && hasDuplicateV2PolicyKeys(raw)) {
+    const failure = invalidConfigFailure(source, "duplicate version 2 configuration keys",
+      [{ path: "pathRules", code: "duplicate_key", message: "duplicate keys are not allowed in V2 path policy" }], configPath)
+    warnings.push(failureWarning(failure))
+    return { failure }
+  }
+  return validated
 }
 
 function loadInlineConfig(
@@ -430,6 +451,7 @@ export function loadConfig(
 
   // Start with defaults
   let config: SecurityGuardConfig = structuredClone(DEFAULT_CONFIG)
+  let pathRuleLayers: LoadConfigResult["pathRuleLayers"]
 
   const [globalConfigPath, projectConfigPath] = configPaths(projectDir)
 
@@ -454,7 +476,22 @@ export function loadConfig(
     if (globalSource?.failure) failures.push(globalSource.failure)
     if (projectSource?.failure) failures.push(projectSource.failure)
 
+    if (failures.length === 0 &&
+        ((projectSource?.pathRules !== undefined && globalSource?.pathRules === undefined) ||
+          (globalSource?.pathRules !== undefined && projectSource?.config && projectSource.pathRules === undefined))) {
+      const failure = invalidConfigFailure("project", "V2 requires a V2 global file and no legacy project file",
+        [{ path: "version", code: "incompatible_sources", message: "stage compatible V2 global and project sources together" }],
+        projectConfigPath)
+      warnings.push(failureWarning(failure))
+      failures.push(failure)
+    }
     if (failures.length === 0) {
+      if (globalSource?.pathRules !== undefined) {
+        pathRuleLayers = composePathRuleSources({ project: projectSource?.pathRules, global: globalSource.pathRules })
+        config.blockedFilePaths = []
+        config.writeProtectedPaths = []
+        config.whitelistedPaths = []
+      }
       if (globalSource?.config) {
         resolveLlmInheritance(globalSource.config)
         config = deepMerge(config, globalSource.config) as SecurityGuardConfig
@@ -472,6 +509,12 @@ export function loadConfig(
     if (inlineSource.failure) {
       failures.push(inlineSource.failure)
       config = createFailClosedConfig()
+    } else if (inlineSource.pathRules !== undefined) {
+      const failure = invalidConfigFailure("inline", "V2 requires a V2 global file",
+        [{ path: "version", code: "incompatible_sources", message: "version 2 is not supported in inline options" }])
+      warnings.push(failureWarning(failure))
+      failures.push(failure)
+      config = createFailClosedConfig()
     } else if (inlineSource.config) {
       resolveLlmInheritance(inlineSource.config)
       config = deepMerge(config, inlineSource.config) as SecurityGuardConfig
@@ -481,7 +524,7 @@ export function loadConfig(
   // In-memory compatibility layer only — never rewrite the user's files.
   normalizeConfiguredToolLists(config)
 
-  return { config, warnings, failure: failures[0] ?? null }
+  return { config, warnings, failure: failures[0] ?? null, ...(pathRuleLayers ? { pathRuleLayers } : {}) }
 }
 
 export { DEFAULT_CONFIG } from "./defaults.js"

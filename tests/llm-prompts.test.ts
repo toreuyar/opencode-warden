@@ -130,74 +130,14 @@ describe("default prompt templates", () => {
 })
 
 describe("DEFAULT_SAFETY_SYSTEM_PROMPT — DevOps awareness", () => {
-  // LOW RISK items (section: "LOW — Read-only (allow):")
-  test("contains system monitoring commands in LOW RISK section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("systemctl status")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("df, free, uptime")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("iostat, vmstat")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("ps aux")
-  })
-
-  test("contains log reading commands in LOW RISK section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("tail/cat/head on /var/log/*")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("journalctl")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("dmesg")
-  })
-
-  test("contains security tool queries in LOW RISK section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("cscli list")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("fail2ban-client status")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("ufw status")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("iptables -L/-S")
-  })
-
-  test("contains container inspection commands in LOW RISK section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("docker ps")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("docker compose ps")
-  })
-
-  test("contains web server inspection commands in LOW RISK section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("nginx -t/-T")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("apache2ctl -S/-t")
-  })
-
-  test("contains network diagnostics in LOW RISK section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("dig, nslookup")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("ping, traceroute, mtr")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("curl HEAD/GET to localhost")
-  })
-
-  test("contains certificate inspection in LOW RISK section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("openssl s_client")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("openssl x509")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("certbot certificates")
-  })
-
-  test("contains package listing in LOW RISK section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("dpkg -l")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("apt list --installed")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("pip list")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("npm list -g")
-  })
-
-  // MEDIUM RISK items (section: "MEDIUM — Reversible maintenance (warn):")
-  test("contains service lifecycle in MEDIUM section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("systemctl restart/start/stop/reload/enable/disable")
-  })
-
-  test("contains security rule changes in MEDIUM section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("ufw allow/deny specific ports")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("Targeted firewall rules")
-  })
-
-  test("contains container lifecycle in MEDIUM section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("docker stop/start/restart")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("docker compose up/down")
-  })
-
-  test("contains certificate management in MEDIUM section", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("certbot certonly/renew")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("SSL/TLS config changes")
+  test("examples distinguish inspection, routine maintenance, review and prohibition", () => {
+    const examples = DEFAULT_SAFETY_SYSTEM_PROMPT.split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line))
+    expect(examples.map(({ riskLevel, recommendation, safe }) => [riskLevel, recommendation, safe])).toEqual([
+      ["low", "allow", true], ["medium", "warn", true], ["high", "ask", false], ["high", "block", false],
+    ])
+    for (const example of examples) {
+      expect(Object.keys(example).sort()).toEqual(["explanation", "recommendation", "riskDimensions", "riskLevel", "safe", "suggestedAlternative"])
+    }
   })
 
   // SENSITIVE DATA section (section: "═══ SENSITIVE DATA ═══")
@@ -224,21 +164,21 @@ describe("DEFAULT_SAFETY_SYSTEM_PROMPT — DevOps awareness", () => {
 
   // Nuanced guidance present via inline notes
   test("contains nuanced sudo guidance", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("sudo for routine maintenance is MEDIUM, not escalation")
+    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("sudo alone does not raise risk")
   })
 
   test("contains nuanced docker guidance", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("docker ps/inspect/logs/stats/images")
+    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("docker ps")
   })
 
   test("contains nuanced service restart guidance", () => {
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("single service restart/stop is MEDIUM (routine)")
+    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("restarts drained replica while checkout stays available")
+    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("takes production checkout offline during maintenance")
   })
 
   // DevOps context in risk level descriptions
   test("acknowledges DevOps context in risk framework", () => {
     expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("DevOps")
-    expect(DEFAULT_SAFETY_SYSTEM_PROMPT).toContain("sudo is expected")
   })
 })
 

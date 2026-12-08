@@ -71,7 +71,8 @@ Create `scripts/llm-harness.config.json` (gitignored) from the example:
     "cooldown": 0
   },
   "safetyEvaluator": {
-    "blockThreshold": "high",
+    "blockThreshold": "critical",
+    "askThreshold": "high",
     "warnThreshold": "medium"
   },
   "input": "scripts/llm-harness-tests.json",
@@ -91,7 +92,8 @@ Create `scripts/llm-harness.config.json` (gitignored) from the example:
 | `provider.completionsPath` | Path appended to baseUrl for chat completions | `/chat/completions` |
 | `provider.healthCheckPath` | Path appended to baseUrl for health check | `/models` |
 | `provider.headers` | Extra HTTP headers (merged with Content-Type + Authorization) | `{}` |
-| `safetyEvaluator.blockThreshold` | Risk level at which commands are blocked | `"high"` |
+| `safetyEvaluator.blockThreshold` | Risk level at which commands are blocked | `"critical"` |
+| `safetyEvaluator.askThreshold` | Risk level requiring approval or block | `"high"` |
 | `safetyEvaluator.warnThreshold` | Risk level at which commands are warned | `"medium"` |
 | `input` | Path to test cases JSON | `scripts/llm-harness-tests.json` |
 | `output` | Path to results JSON | `scripts/llm-harness-results.json` |
@@ -102,14 +104,16 @@ The LLM assigns each command a risk level: `none` → `low` → `medium` → `hi
 
 ```
 risk < warnThreshold         → allow (recommendation: "allow")
-warnThreshold ≤ risk < block → warn  (recommendation: "warn")
+warnThreshold ≤ risk < ask   → at least warn
+askThreshold ≤ risk < block  → ask or block
 risk ≥ blockThreshold        → block (recommendation: "block")
 ```
 
-With defaults (`block=high, warn=medium`):
+With defaults (`block=critical, ask=high, warn=medium`), the minimum recommendations are:
 - `none`, `low` → allow
 - `medium` → warn
-- `high`, `critical` → block
+- `high` → ask
+- `critical` → block
 
 Verdict vocabulary: expected values are `allow` / `warn` / `block` / `observe` (since 2026-09-28; legacy `pass` is still accepted by the classifier and mapped to the same class). The test suite's expected results are calibrated against these defaults. **Do not change them** unless you also update the expected verdicts in the test JSON.
 

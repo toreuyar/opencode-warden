@@ -88,6 +88,31 @@ export function tryParseJsonObject(raw: string): Record<string, unknown> | null 
   }
 }
 
+/** Strict, unambiguous JSON for responses that can request a human decision. */
+export function parseUniqueJsonObject(raw: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(raw)
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null
+    // JSON.parse already validated the syntax. Consume complete strings so
+    // quoted text and escaped key spellings cannot obscure property names.
+    let depth = 0
+    const keys = new Set<string>()
+    for (const token of raw.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g)) {
+      const text = token[0]
+      if (text === "{" || text === "[") depth++
+      else if (text === "}" || text === "]") depth--
+      else if (depth === 1 && /^\s*:/.test(raw.slice(token.index + text.length))) {
+        const key: string = JSON.parse(text)
+        if (keys.has(key)) return null
+        keys.add(key)
+      }
+    }
+    return value as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
 /**
  * Walk the JSON string character-by-character, tracking whether we're
  * inside a string value. When inside a string, check if each `"` is

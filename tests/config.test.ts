@@ -3,6 +3,13 @@ import { DEFAULT_CONFIG } from "../src/config/defaults.js"
 import { securityGuardConfigSchema } from "../src/config/schema.js"
 
 describe("Configuration", () => {
+  test("interactive defaults off and accepts only boolean overrides", () => {
+    expect(DEFAULT_CONFIG.interactive).toBe(false)
+    expect(securityGuardConfigSchema.parse({ interactive: false }).interactive).toBe(false)
+    expect(securityGuardConfigSchema.parse({ interactive: true }).interactive).toBe(true)
+    expect(securityGuardConfigSchema.safeParse({ interactive: "false" }).success).toBe(false)
+  })
+
   test("shell complexity precheck defaults off and accepts only a boolean flag", () => {
     expect(DEFAULT_CONFIG.llm.safetyEvaluator.complexityPrecheck).toEqual({ enabled: false })
     const config = (enabled: unknown) => ({ llm: { safetyEvaluator: { complexityPrecheck: { enabled } } } })
@@ -178,6 +185,8 @@ describe("Configuration", () => {
   })
 
   test("Zod schema validates LLM config", () => {
+    expect(DEFAULT_CONFIG.llm.safetyEvaluator).toMatchObject({ blockThreshold: "critical", askThreshold: "high", warnThreshold: "medium" })
+    expect(securityGuardConfigSchema.safeParse({ llm: { safetyEvaluator: { askThreshold: "sometimes" } } }).success).toBe(false)
     const result = securityGuardConfigSchema.safeParse({
       llm: {
         enabled: true,
@@ -187,6 +196,7 @@ describe("Configuration", () => {
         safetyEvaluator: {
           enabled: true,
           blockThreshold: "high",
+          askThreshold: "medium",
           warnThreshold: "medium",
         },
       },

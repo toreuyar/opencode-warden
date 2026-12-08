@@ -73,6 +73,7 @@ export const DEFAULT_CONFIG: SecurityGuardConfig = {
   // V2 has no `list` tool; scanning applies to every tool by default.
   excludedTools: [],
   blockedTools: [],
+  interactive: false,
   sshOnlyMode: false,
   notifications: true,
   redactionEnabled: true,
@@ -165,7 +166,8 @@ export const DEFAULT_CONFIG: SecurityGuardConfig = {
       // V2-canonical tool names. Legacy `bash`/`task` remain accepted at
       // runtime and in user config via the alias-aware policy checks.
       tools: ["shell", "write", "edit", "patch", "read", "webfetch"],
-      blockThreshold: "high",
+      blockThreshold: "critical",
+      askThreshold: "high",
       warnThreshold: "medium",
       bypassedCommands: [
         "git status",

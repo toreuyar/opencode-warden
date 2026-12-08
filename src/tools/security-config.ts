@@ -21,6 +21,7 @@ export function createSecurityConfigTool(deps: ConfigViewDeps) {
       lines.push(`Enabled: ${se.enabled}`)
       lines.push(`Action Mode: ${se.actionMode}`)
       lines.push(`Block Threshold: ${se.blockThreshold}`)
+      lines.push(`Ask Threshold: ${se.askThreshold}`)
       lines.push(`Warn Threshold: ${se.warnThreshold}`)
       lines.push(`Monitored Tools: ${se.tools.join(", ")}`)
       lines.push(`Bypassed Commands: ${se.bypassedCommands.length} patterns`)
@@ -80,6 +81,7 @@ export function createSecurityConfigTool(deps: ConfigViewDeps) {
       // Modes
       lines.push("--- Modes ---")
       lines.push(`SSH-Only Mode: ${config.sshOnlyMode}`)
+      lines.push(`Interactive: ${config.interactive} (default: false; controls eligible same-call review)`)
       lines.push(`Notifications: ${config.notifications}`)
       lines.push("")
 

@@ -10,6 +10,7 @@ import type {
   ToastState,
   PatternCategory,
   WrittenFileMetadata,
+  SafetyIntentSource,
 } from "../types.js"
 import { isAllowlisted, isPathBlockedForMode, isRedactionExempt, extractFileTargets, extractRemoteFilePathsFromArgs, isDynamicPathTarget } from "../utils/paths.js"
 import { canonicalToolName, isToolInList } from "../utils/tool-compat.js"
@@ -90,6 +91,8 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
   return async (
     input: { tool: string; sessionID: string; callID: string },
     output: { args: Record<string, unknown> },
+    collectSafetyReview?: (evaluation: SafetyEvaluationResult, evaluatedArgs: string) => void,
+    intent?: SafetyIntentSource,
   ) => {
     const hookStart = Date.now()
     const {
@@ -541,7 +544,7 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
         }
 
         const fileEvalResult = await safetyEvaluator.evaluateFileExecution(
-          command, execPath, contentForEval, writtenByAgent,
+          command, execPath, contentForEval, writtenByAgent, ...(intent ? [await intent()] as const : [] as const),
         )
 
         diagnosticLogger?.decision("input-sanitizer", input.tool, `File content eval for ${execPath}: ${fileEvalResult.recommendation} (risk=${fileEvalResult.riskLevel})`, {
@@ -552,8 +555,9 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
           writtenByAgent,
         })
 
-        if (fileEvalResult.recommendation === "block" || fileEvalResult.evaluationFailed) {
+        if (fileEvalResult.recommendation === "block" || fileEvalResult.recommendation === "ask" || fileEvalResult.evaluationFailed) {
           const evalFailed = fileEvalResult.evaluationFailed === true
+          const reviewUnavailable = fileEvalResult.recommendation === "ask" && !evalFailed
           await auditLogger.log({
             timestamp: new Date().toISOString(),
             tool: input.tool,
@@ -564,7 +568,9 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
             blocked: true,
             blockReason: evalFailed
               ? `Indirect execution: file content evaluation unavailable: ${execPath} — blocking for safety`
-              : `Indirect execution: file content blocked: ${execPath} — ${fileEvalResult.explanation}`,
+              : reviewUnavailable
+                ? "Indirect execution: independent same-call review is unavailable"
+                : `Indirect execution: file content blocked: ${execPath} — ${fileEvalResult.explanation}`,
             redactedCount: totalDetections,
             safetyEvaluation: fileEvalResult,
           })
@@ -594,7 +600,9 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
                 `File: ${execPath}\n` +
                 `The safety evaluator is unavailable, misconfigured, timed out, or returned an unusable response. ` +
                 `LLM-evaluated operations remain blocked until the evaluator is working.`
-              : `Warden: Execution blocked — file content flagged as dangerous.\n` +
+              : reviewUnavailable
+                ? "Warden: Execution blocked — indirect file evaluation requested review but cannot be approved on this surface."
+                : `Warden: Execution blocked — file content flagged as dangerous.\n` +
                 `File: ${execPath}\n` +
                 `Risk: ${fileEvalResult.riskLevel} | Dimensions: ${fileEvalResult.riskDimensions.join(", ")}\n` +
                 `Reason: ${fileEvalResult.explanation}` +
@@ -741,7 +749,10 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
         } catch { /* toast failure is non-critical */ }
       }
 
-      safetyResult = await safetyEvaluator.evaluate(input.tool, output.args)
+      const evaluatedArgs = collectSafetyReview ? JSON.stringify(output.args) : undefined
+      safetyResult = intent
+        ? await safetyEvaluator.evaluate(input.tool, output.args, await intent())
+        : await safetyEvaluator.evaluate(input.tool, output.args)
       diagnosticLogger?.decision("input-sanitizer", input.tool, `Safety eval result: ${safetyResult.recommendation} (risk=${safetyResult.riskLevel})`, {
         safe: safetyResult.safe,
         riskLevel: safetyResult.riskLevel,
@@ -753,7 +764,7 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
       if (safetyResult.recommendation === "block" || safetyResult.evaluationFailed) {
         const evaluationFailed = safetyResult.evaluationFailed === true
 
-        if (effectiveMode === "warn" && !evaluationFailed) {
+        if (effectiveMode === "warn" && !evaluationFailed && !safetyResult.reviewThresholdBlocked) {
           // "warn" mode: a genuine model risk verdict may be downgraded to a
           // warning. An evaluator outage may NOT — it always throws below.
           if (config.notifications) {
@@ -816,6 +827,13 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
                 `\nThis command was flagged as potentially dangerous. If this is intentional, ask the user to confirm.`,
           )
         }
+      }
+
+      if (safetyResult.recommendation === "ask" && !safetyResult.evaluationFailed) {
+        if (!collectSafetyReview || evaluatedArgs === undefined) {
+          throw new Error("Warden: Tool call blocked — same-call safety review is unavailable.")
+        }
+        collectSafetyReview(safetyResult, evaluatedArgs)
       }
 
       if (safetyResult.recommendation === "warn") {

@@ -4,6 +4,7 @@ import type {
   FailClosedFailure,
   PermissionDecision,
   PermissionInput,
+  SafetyIntentSource,
 } from "../types.js"
 
 export type { FailClosedFailure } from "../types.js"
@@ -31,6 +32,7 @@ const BLOCKED_PREFIX = "[BLOCKED]"
  */
 export interface PermissionEvaluationEvent {
   readonly sessionID: string
+  readonly agent?: string
   readonly action: string
   readonly resources: ReadonlyArray<string>
   readonly metadata?: Readonly<Record<string, unknown>>
@@ -52,6 +54,7 @@ export interface PermissionEvaluationEvent {
 export type PermissionHandlerFn = (
   input: PermissionInput,
   output: PermissionDecision,
+  intent?: SafetyIntentSource,
 ) => Promise<void>
 
 /**
@@ -64,7 +67,7 @@ export type PermissionHandlerFn = (
  * writes denial text back onto its decision object.
  */
 export function createPermissionAdapter(handler: PermissionHandlerFn) {
-  return async (event: PermissionEvaluationEvent): Promise<void> => {
+  return async (event: PermissionEvaluationEvent, intent?: SafetyIntentSource): Promise<void> => {
     const metadata = asRecord(event.metadata)
     const statusView: PermissionDecision = {
       get status() {
@@ -100,6 +103,7 @@ export function createPermissionAdapter(handler: PermissionHandlerFn) {
         time: { created: Date.now() },
       },
       statusView,
+      ...(intent ? [intent] as const : [] as const),
     )
   }
 }

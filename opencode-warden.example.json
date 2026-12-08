@@ -1,4 +1,5 @@
 {
+  "version": 1,
   "categories": {
     "api-keys": true,
     "credentials": true,
@@ -60,6 +61,7 @@
   "scanUserPrompts": false,
 
   "excludedTools": [],
+  "interactive": false,
 
   "blockedTools": [],
 
@@ -153,7 +155,8 @@
     "safetyEvaluator": {
       "enabled": true,
       "tools": ["shell", "write", "edit", "patch", "read", "webfetch"],
-      "blockThreshold": "high",
+      "blockThreshold": "critical",
+      "askThreshold": "high",
       "warnThreshold": "medium",
       "bypassedCommands": [
         "git status",

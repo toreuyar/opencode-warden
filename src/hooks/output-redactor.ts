@@ -36,6 +36,7 @@ interface OutputRedactorDeps {
   outputTextTriage: OutputTextTriageEvaluator | null
   toastState?: ToastState
   diagnosticLogger: DiagnosticLogger | null
+  hideGlobResult?: (path: string, cwd?: string) => boolean
   getSessionState?: (sessionID: string) => {
     sessionStats: SessionStats
     llmSanitizer: LlmSanitizer | null
@@ -171,6 +172,11 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
 
     const outputActionMode = config.llm.outputSanitizer.actionMode
     const canonicalTool = canonicalToolName(input.tool)
+
+    if (deps.hideGlobResult && canonicalTool === "glob" && output.output) {
+      const cwd = typeof input.args?.path === "string" ? input.args.path : undefined
+      output.output = output.output.split("\n").filter((line) => !line.trim() || !deps.hideGlobResult!(line.trim(), cwd)).join("\n")
+    }
 
     // Skip excluded tools (alias-aware: excluded "shell" also excludes legacy "bash")
     if (isToolInList(input.tool, config.excludedTools)) {

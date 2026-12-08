@@ -217,6 +217,153 @@ Cross-plugin hook order is registration order; there is no priority API. Warden 
 | Renaming tool-call keys/ids or rewriting provider-signed/encrypted text outbound | Warden structurally redacts historical tool-call input string values in the request projection but preserves keys/ids and never rewrites provider-signed/encrypted text; a required rewrite aborts the request. |
 | Refusing to load on an old runtime | A failed setup drops every hook and leaves the host unprotected, so Warden warns and keeps enforcing. |
 
+### Same-call Warden review
+
+`interactive` defaults to `false`: a static `ask` denies without prompting.
+Explicit `true` enables a Warden assertion for the pending tool invocation
+on the verified OpenCode host (2.3.2). Hard policy denials, invalid
+configuration, and evaluator failures are never eligible. The unreleased
+`nonInteractive` key is rejected: rename it and invert the value before
+loading or staging a migration.
+
+### Associated user intent
+
+For the supported OpenCode 2.3.2 ledger ordering, Warden looks up the exact
+running assistant message and tool-call IDs within the same session. It
+requires a fresh, locally observed prompt-admission ID and an unambiguous
+preceding user record. Later messages are not candidates. Synthetic input,
+compaction, copied history, child sessions, and ambiguous or missing records
+cannot supply intent. A fresh prompt in a fork is independent of copied
+history. OpenCode does not expose an explicit tool-to-user parent pointer:
+this is an intentionally conservative use of the verified ledger behavior.
+
+The configured safety-provider chain (including fallbacks) receives a
+separate data-only JSON envelope: `included`, `omitted-too-large`, or
+`unavailable`, with attachment status. Included text is verbatim, not
+redacted, summarized, or truncated. Text is included only if the serialized
+envelope fits the smaller of 8 KiB UTF-8 and `llm.maxContextChars`; a
+status-only envelope is still sent when it does not fit. Warden's in-process lookup
+uses the scoped `session.context` window; no attachment descriptor, content,
+or remaining history is sent as intent. The 250 ms lookup is best effort,
+and missed provenance does not skip evaluation. The admission cache contains
+only bounded, expiring IDs in memory; no raw text is retained there.
+
+Tool and indirect-file evaluations share the same call-local lookup. A
+permission evaluation gets context only when its native source matches a
+running tool. Hypothetical dry runs receive `unavailable`; the independent
+command-only complexity precheck has no intent input. Intent is context, not
+permission or approval. It changes neither static
+policy, risk thresholds, nor same-call native approval. Requests containing
+intent suppress content-level debug and chat logging and are not accumulated
+in Warden's evaluator history. Free-form verdict explanations and suggestions
+from those requests are withheld because a provider can echo private text.
+
+### Combined native review
+
+An explicit safety response `recommendation: "ask"` is a separate review
+requirement. It requires a complete JSON verdict with the six expected fields
+and no duplicate keys; it cannot be recovered by JSON repair. At or above
+`blockThreshold` it becomes a veto, even in legacy `warn` mode. Below that
+threshold it remains `ask` rather than being promoted or demoted by
+`warnThreshold`. It is not an approval (`safe` normalizes to `false`).
+Only the primary pre-tool evaluator can request this review. An explicit
+`ask` from indirect file evaluation or a separate permission evaluation
+denies without requesting a second prompt or marking permission deduplication
+complete. Dry runs only report the verdict. Legacy `actionMode: "permission"`
+still handles ordinary `warn` as before; no new review is triggered by `warn`.
+
+Static path policy and explicit safety `ask` collect requirements without
+prompting. A safe evaluator verdict cannot clear a static `ask`. Once Warden
+has checked final arguments, it makes one `warden_tool_review` assertion
+bound to the pending invocation, irrespective of tool name or shell command.
+Only `once` on the matching fresh request satisfies it. Warden rechecks
+arguments, path policy and cancellation before releasing the call. No response
+is replayed onto native permissions or reused on another call. OpenCode can
+independently ask or deny for its own reasons, including a redirect or subcall.
+
+Static path checks retain only the current invocation's input path scope
+while it runs, not a grant. A later permission targeting an additional path
+cannot borrow that scope; host effects are never lowered by the path check.
+The global shell creation hook has no tool-call identity. It cannot attribute
+a spawn-time path `ask` to an approved invocation; that backstop still denies.
+
+Run `bun scripts/permission-approval-probe.ts` to exercise the host behavior
+with an isolated OpenCode service and a synthetic no-op tool. On OpenCode 2.3.2
+the assertion paused `tool.execute.before`; approving once released the
+same call, and rejection did not execute it. `save: []` did not persist an
+“always” grant. The probe also observed two limitations: an assertion can
+resolve from an allow rule without a prompt, and session interruption stopped
+the tool but left the pending assertion live; a late reply still settled the
+assertion. The Promise hook supplies no tool abort signal and
+`permission.assert` exposes no cancellation argument. Do not wire a release
+path around assertion success alone. The review checks the matching native
+asked/replied events and invalidates interrupted requests.
+
+### Version 2 path rules and migration staging
+
+`version: 1` and unversioned configs use the existing policy. V2 requires a
+V2 global file and no legacy project file; incompatible combinations lock
+down. The V2 schema rejects the legacy
+path fields and accepts a `pathRules` map with independent `read` and `write`
+decisions (`allow`, `block`, `ask`). It rejects `execute`; existing
+indirect-execution and trusted-binary checks are unchanged.
+
+The matcher visits project selectors first, then global, in declaration
+order within each source. It keeps the source lists separate, never deep-merges
+duplicate selectors, and does not add built-ins. Put narrow exceptions before
+broader selectors. A matching selector without the requested action does not
+override a later applicable rule. If none applies, or no selector matches,
+static path policy adds no denial. Explicit `allow` also adds no denial; none
+of these cases approves a call or skips other checks, including LLM checks
+when applicable. `block` denies; `ask` requires `interactive: true` and verified
+same-call approval. The schema rejects bare
+array-index selectors (`0` through `4294967294` in canonical decimal notation)
+because JavaScript reorders them; use a directory-qualified selector instead.
+
+`src/config/config-migration.ts` plans both sources together. For a missing or
+legacy global file it materializes the effective global legacy block lists:
+omitted arrays inherit built-ins, explicit arrays replace them, and `[]`
+remains empty. A valid V2 global is never rewritten. Legacy project files
+without their own path lists can be staged with an empty project map. Non-path
+JSON members, including unknown fields, are copied without reserializing their
+values.
+
+The planner leaves both originals alone if either source is invalid or cannot
+be translated faithfully:
+
+- `project.blockedFilePaths: []` removes the entire inherited legacy list; an
+  empty V2 map instead inherits every global selector. A nonempty project
+  replacement has the same problem for any path outside its selectors, and a
+  future global edit must not silently change that project's replacement. A
+  faithful migration needs a way to opt out of that inheritance, or an
+  explicitly reviewed policy change.
+- `whitelistedPaths: ["notes.txt"]` is an exact exception after candidate
+  resolution, not an `allow` with basename or glob matching. Translating it
+  as such could allow other files named `notes.txt`. Keep the original until
+  an exact policy can be expressed. Legacy remote matching and local canonical
+  candidates also differ by hook, cwd, and access mode: in particular the
+  legacy full blocklist uses read-style candidates even on writes, whereas
+  write-protection also considers canonical parents of not-yet-existing
+  targets. A matcher over caller-supplied candidates does not settle those
+  enforcement details.
+- If neither file exists, creating a global file would shadow active inline
+  options. Do not automatically copy them to a user-wide config. Other
+  projects may have inline options the current process cannot inventory, so
+  even a candidate for an absent global is not authorization to install it.
+
+`src/config/stage-migration.ts` is an explicit staging API, not a runtime
+hook. It accepts a snapshot of both paths, refuses stale source identities or
+content, and writes new `global.v2.json` and/or `project.v2.json` candidates
+in a private directory under a trusted parent. It refuses non-regular sources,
+including symlinks, does not log settings, and never creates, rewrites, or
+renames a live config. Snapshots and artifacts can contain credentials.
+Source checks are not a filesystem transaction. The watcher can observe each
+live file change independently; future activation must coordinate both files
+and enforce or lock down every intermediate state, including mixed versions.
+It also needs consistent decisions across tool input, permission evaluation,
+shell backstop, and the legacy path-dependent output checks and session deny
+mirror. No automatic migration activation is wired.
+
 ---
 
 ## Plugin Entry Point — `src/index.ts`
@@ -429,7 +576,7 @@ Contains `DEFAULT_CONFIG: SecurityGuardConfig` with every field filled in. Key d
 - `excludedTools: []` (V2 has no obsolete `list` tool)
 - 24 env strip patterns (`*_SECRET`, `*_TOKEN`, `AWS_SECRET_ACCESS_KEY`, etc.)
 - LLM disabled by default, debug logging enabled
-- Safety evaluator tools: `["shell", "write", "edit", "patch", "read", "webfetch"]`, `actionMode: "block"`, `blockThreshold: "high"`, `warnThreshold: "medium"`
+- Safety evaluator tools: `["shell", "write", "edit", "patch", "read", "webfetch"]`, `actionMode: "block"`, `blockThreshold: "critical"`, `askThreshold: "high"`, `warnThreshold: "medium"`. These are inclusive floors: at high, allow/warn become ask and block remains binding; at critical every verdict blocks. An explicit lower block threshold still wins.
 - Output sanitizer tools: `["read", "shell", "grep"]`, `actionMode: "redact"`
 - Audit: enabled, 10MB max file, 5 rotated files, `"normal"` verbosity
 

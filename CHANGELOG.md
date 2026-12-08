@@ -8,6 +8,18 @@ versions before 2.0.0 are available in the git history and release tags.
 
 ### Added
 
+- One-time tool-call review on OpenCode 2.3.2: static path and LLM `ask`
+  decisions share one Warden request per invocation. Review defaults to deny
+  unless `interactive` is enabled. OpenCode's own permissions remain independent.
+- Added `llm.safetyEvaluator.askThreshold` (default `high`) and changed the
+  default `blockThreshold` from `high` to `critical`. Explicit block verdicts
+  in the high-risk tier still block; `warnThreshold` remains `medium`.
+- Added opt-in V2 ordered read/write path rules (`allow`, `ask`, `block`)
+  and migration staging. Existing V1 configurations are not rewritten.
+- Safety evaluators can use the bounded, associated user message as intent
+  context. Configured safety providers, including fallbacks, may receive its
+  verbatim text; attachment contents are excluded.
+
 - Add opt-in `indirectExecution.trustedBinaries` exact-path SHA-256 pins for
   intercepted non-system executables; verify bytes on every call, block missing
   or changed pins, and retain existing policy for all other commands. This

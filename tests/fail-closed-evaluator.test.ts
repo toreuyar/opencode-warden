@@ -1,4 +1,7 @@
 import { describe, test, expect, mock } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createDetectionEngine } from "../src/detection/index.js"
 import { DEFAULT_CONFIG } from "../src/config/defaults.js"
 import { SessionStats } from "../src/audit/session-stats.js"
@@ -102,6 +105,131 @@ const validSafeVerdict = {
   suggestedAlternative: "",
   recommendation: "allow",
 }
+
+describe("explicit evaluator review responses", () => {
+  const ask = { ...validSafeVerdict, recommendation: "ask", explanation: "Human review requested" }
+  const input = { tool: "read", sessionID: "s1", callID: "review" }
+  const args = { args: { path: "/workspace/src/app.ts" } }
+  const llm = { enabled: true, safetyEvaluator: { enabled: true, tools: ["read", "shell"] } }
+
+  function responseEvaluator(config: SecurityGuardConfig, response: string) {
+    const chain = new ProviderChain([])
+    chain.call = mock(async () => response)
+    return new SafetyEvaluator(config.llm, chain)
+  }
+
+  test.each([
+    JSON.stringify({ ...ask, safe: "true" }),
+    JSON.stringify({ ...ask, explanation: "" }),
+    JSON.stringify({ ...ask, riskDimensions: ["exfiltration", 7] }),
+    JSON.stringify({ ...ask, riskDimensions: ["invented-dimension"] }),
+    JSON.stringify({ ...ask, riskLevel: "invalid" }),
+    JSON.stringify(ask).slice(0, -1),
+    JSON.stringify(ask).replace('"recommendation":"ask"', '"recommendation":"block","recommendati\\u006fn":"ask"'),
+    `\`\`\`json\n${JSON.stringify(ask)}\n\`\`\``,
+  ])("cannot ask on invalid or ambiguous response %s", async (response) => {
+    const evaluator = responseEvaluator(makeConfig({ llm }), response)
+    expect(await evaluator.evaluate("read", args.args)).toMatchObject({
+      recommendation: "block", evaluationFailed: true,
+    })
+  })
+
+  test("a valid ask is distinct from warn and not safe until approved", async () => {
+    const evaluator = responseEvaluator(makeConfig({ llm }), JSON.stringify({ ...ask, riskLevel: "medium" }))
+    expect(await evaluator.evaluate("read", args.args)).toMatchObject({ recommendation: "ask", safe: false })
+  })
+
+  test.each(["allow", "warn", "ask", "block"])("inclusive default floors for %s even in warn mode", async (recommendation) => {
+    const config = makeConfig({ llm: { ...llm, safetyEvaluator: { ...llm.safetyEvaluator, actionMode: "warn" } } })
+    for (const riskLevel of ["high", "critical"]) {
+      const evaluator = responseEvaluator(config, JSON.stringify({ ...ask, riskLevel, recommendation }))
+      const mustBlock = riskLevel === "critical" || recommendation === "block"
+      expect(await evaluator.evaluate("read", args.args)).toMatchObject({
+        recommendation: mustBlock ? "block" : "ask", safe: false, ...(mustBlock && { reviewThresholdBlocked: true }),
+      })
+      const hook = createInputSanitizer(makeInputDeps(config, { safetyEvaluator: evaluator }))
+      await expect(hook(input, args)).rejects.toThrow()
+    }
+  })
+
+  test("custom ask floor promotes a complete verdict but never a repaired verdict", async () => {
+    const config = makeConfig({ llm: { ...llm, safetyEvaluator: { ...llm.safetyEvaluator, askThreshold: "medium" } } })
+    const raw = JSON.stringify({ ...ask, recommendation: "warn", riskLevel: "medium" })
+    expect(await responseEvaluator(config, raw).evaluate("read", args.args)).toMatchObject({ recommendation: "ask", safe: false })
+    expect(await responseEvaluator(config, `\`\`\`json\n${raw}\n\`\`\``).evaluate("read", args.args))
+      .toMatchObject({ recommendation: "block", evaluationFailed: true })
+  })
+
+  test("a configured hard threshold converts ask to a veto even in legacy warn mode", async () => {
+    const config = makeConfig({ interactive: true, llm: {
+      ...llm, safetyEvaluator: { ...llm.safetyEvaluator, actionMode: "warn", blockThreshold: "low" },
+    } })
+    const evaluator = responseEvaluator(config, JSON.stringify(ask))
+    expect(await evaluator.evaluate("read", args.args)).toMatchObject({
+      recommendation: "block", reviewThresholdBlocked: true, safe: false,
+    })
+    const review = mock(async () => {})
+    const hook = createInputSanitizer(makeInputDeps(config, { safetyEvaluator: evaluator }))
+    await expect(hook(input, args, review)).rejects.toThrow("blocked by safety evaluation")
+    expect(review).not.toHaveBeenCalled()
+  })
+
+  test("only valid ask collects a review requirement bound to evaluated arguments", async () => {
+    const config = makeConfig({ interactive: true, llm })
+    const review = mock(() => {})
+    for (const recommendation of ["allow", "warn", "ask", "block"]) {
+      const evaluator = responseEvaluator(config, JSON.stringify({ ...ask, recommendation }))
+      const hook = createInputSanitizer(makeInputDeps(config, { safetyEvaluator: evaluator }))
+      if (recommendation === "block") await expect(hook(input, args, review)).rejects.toThrow("blocked")
+      else await hook(input, args, review)
+    }
+    expect(review).toHaveBeenCalledTimes(1)
+    expect(review).toHaveBeenCalledWith(expect.objectContaining({ recommendation: "ask" }), JSON.stringify(args.args))
+    const denied = createInputSanitizer(makeInputDeps(config, {
+      safetyEvaluator: responseEvaluator(config, JSON.stringify(ask)),
+    }))
+    await expect(denied(input, args)).rejects.toThrow("safety review is unavailable")
+  })
+
+  test("legacy static block wins before an LLM ask, and a permission-only ask does not dedup", async () => {
+    const config = makeConfig({ interactive: true, llm: {
+      ...llm, safetyEvaluator: { ...llm.safetyEvaluator, actionMode: "permission" },
+    } })
+    const evaluator = makeEvaluator({ evaluate: mock(async () => ask) })
+    const deps = makeInputDeps(config, { safetyEvaluator: evaluator })
+    const review = mock(async () => {})
+    await expect(createInputSanitizer(deps)(input, { args: { path: "/workspace/.env" } }, review))
+      .rejects.toThrow("blocked by security policy")
+    expect(evaluator.evaluate).not.toHaveBeenCalled()
+    expect(review).not.toHaveBeenCalled()
+    const output: { status: "allow" | "deny" | "ask"; message?: string } = { status: "allow" }
+    await createPermissionHandler(deps)({
+      id: input.callID, callID: input.callID, sessionID: input.sessionID, action: input.tool, resources: [args.args.path],
+    } as never, output)
+    expect(output.status).toBe("deny")
+    expect(deps.evaluatedCalls.has(input.callID)).toBe(false)
+  })
+
+  test("an independent indirect execution ask blocks without using tool review", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "warden-indirect-ask-"))
+    try {
+      const script = join(directory, "routine.sh")
+      writeFileSync(script, "#!/bin/sh\nprintf ok\n", { mode: 0o700 })
+      const config = makeConfig({ interactive: true, llm, indirectExecution: {
+        ...DEFAULT_CONFIG.indirectExecution, enabled: true,
+      } })
+      const evaluator = makeEvaluator({ evaluateFileExecution: mock(async () => ask) })
+      const hook = createInputSanitizer(makeInputDeps(config, { safetyEvaluator: evaluator }))
+      const review = mock(async () => {})
+      await expect(hook({ ...input, tool: "shell" }, { args: { command: script } }, review))
+        .rejects.toThrow("indirect file evaluation requested review")
+      expect(review).not.toHaveBeenCalled()
+      expect(evaluator.evaluate).not.toHaveBeenCalled()
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
 
 describe("static shell sequence enforcement", () => {
   test.each(["block", "warn", "permission"] as const)(
@@ -405,6 +533,20 @@ describe("SafetyEvaluator failure signal", () => {
 })
 
 describe("input-sanitizer evaluator availability", () => {
+  test.each([true, false])("same-call review setting interactive=%s does not override blocks", async (interactive) => {
+    const config = makeConfig({ interactive, llm: {
+      enabled: true, safetyEvaluator: { enabled: true, actionMode: "block", tools: ["read"] },
+    } })
+    const evaluator = makeEvaluator()
+    const hook = createInputSanitizer(makeInputDeps(config, { safetyEvaluator: evaluator }) as never)
+    await expect(hook({ tool: "read", sessionID: "s1", callID: "protected" },
+      { args: { path: "/workspace/.env" } })).rejects.toThrow("blocked by security policy")
+    expect(evaluator.evaluate).not.toHaveBeenCalled()
+    await expect(hook({ tool: "read", sessionID: "s1", callID: "reviewed" },
+      { args: { path: "/workspace/src/app.ts" } })).rejects.toThrow("risk")
+    expect(evaluator.evaluate).toHaveBeenCalledTimes(1)
+  })
+
   test("queue overload blocks with actionable copy even in warn mode", async () => {
     const config = makeConfig({ llm: { enabled: true,
       safetyEvaluator: { enabled: true, actionMode: "warn", tools: ["read"] },
@@ -418,8 +560,9 @@ describe("input-sanitizer evaluator availability", () => {
       { args: { path: "/workspace/src/app.ts" } })).rejects.toThrow("overloaded by concurrent requests")
   })
 
-  test("warn mode still blocks an evaluator outage", async () => {
+  test.each([true, false])("warn mode still blocks an evaluator outage with interactive=%s", async (interactive) => {
     const config = makeConfig({
+      interactive,
       llm: {
         enabled: true,
         safetyEvaluator: { enabled: true, actionMode: "warn", tools: ["read"] },

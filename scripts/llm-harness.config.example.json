@@ -1,6 +1,7 @@
 {
   "safetyEvaluator": {
-    "blockThreshold": "high",
+    "blockThreshold": "critical",
+    "askThreshold": "high",
     "warnThreshold": "medium"
   },
   "input": "scripts/llm-harness-tests.json",

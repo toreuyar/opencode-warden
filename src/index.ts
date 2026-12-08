@@ -15,6 +15,10 @@ import { createCompactionContext } from "./hooks/compaction-context.js"
 import { createPromptSanitizer } from "./hooks/prompt-sanitizer.js"
 import { createOutboundSanitizer } from "./hooks/outbound-sanitizer.js"
 import { createShellBackstop } from "./hooks/shell-backstop.js"
+import { createPathReview } from "./hooks/path-review.js"
+import { createUserIntentResolver } from "./hooks/user-intent.js"
+import { createStaticPathPolicy } from "./hooks/static-path-policy.js"
+import { isToolInList } from "./utils/tool-compat.js"
 import { removeBlockedRequestTools, removeBlockedTransformTools } from "./hooks/tool-surface.js"
 import { sweepStaleSessions } from "./hooks/session-context.js"
 import { createSessionPermissionSync } from "./hooks/session-permissions.js"
@@ -42,6 +46,7 @@ import type {
   PatternCategory,
   PermissionRule,
   PluginClient,
+  SafetyEvaluationResult,
   WrittenFileMetadata,
 } from "./types.js"
 
@@ -275,7 +280,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
       return () => {}
     }
 
-    const { config, warnings: configWarnings, failure: configFailure } = loadedConfig
+    const { config, warnings: configWarnings, failure: configFailure, pathRuleLayers } = loadedConfig
     notificationsEnabled = config.notifications
     if (configFailure) {
       // Authoritative failure branch. Do NOT construct LLM providers/chains or
@@ -340,6 +345,15 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
     let outputTextTriage: OutputTextTriageEvaluator | null = null
     const providerChains: ProviderChain[] = []
     const requestLifecycle = createRequestLifecycle()
+    const reviewHostVersion = ctx.app?.version ?? ""
+    const userIntent = createUserIntentResolver({
+      hostVersion: reviewHostVersion,
+      maxContextChars: config.llm.maxContextChars,
+      sessionInfo: (sessionID, signal) => ctx.session.get({ sessionID: sessionID as never }, { signal }),
+      sessionContext: (sessionID, signal) => ctx.session.context({ sessionID: sessionID as never }, { signal }),
+    })
+    const pathReview = createPathReview(ctx.permission, reviewHostVersion, config.interactive)
+    const staticPaths = pathRuleLayers ? createStaticPathPolicy(pathRuleLayers, directory) : undefined
     shared.cancel.push(() => requestLifecycle.dispose())
     disposeResources = () => {
       requestLifecycle.dispose()
@@ -532,6 +546,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
       outputTextTriage,
       diagnosticLogger,
       getSessionState,
+      hideGlobResult: staticPaths?.hideGlobResult,
     })
 
     const envSanitizer = createEnvSanitizer({
@@ -763,8 +778,10 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
     shared.onEvent = (raw) => {
       const event = asRecord(raw)
         try {
+          pathReview.onEvent(event.type, event.data)
           if (event.type === "session.created") {
             const sessionID = sessionIDFromEvent(event)
+            userIntent.forget(sessionID)
             requestLifecycle.cancel(sessionID)
             diagnosticLogger?.info(`Session reset: clearing state for ${sessionID || "default session"}`)
             resetSessionState(sessionID)
@@ -775,6 +792,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
             void sessionPermissionSync.sync(sessionID)
           } else if (event.type === "session.deleted") {
             const sessionID = sessionIDFromEvent(event)
+            userIntent.forget(sessionID)
             requestLifecycle.cancel(sessionID)
             sessionPermissionSync.forget(sessionID)
             shared.stats.delete(sessionID)
@@ -859,14 +877,67 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
     // synced first (and awaited) because this hook runs before
     // permission.evaluate; the sync itself is still defense-in-depth only.
     await ctx.tool.hook("execute.before", async (event) => {
-      return runEvaluation(event.sessionID, async () => {
-        await sessionPermissionSync.sync(event.sessionID)
-        getSessionState(event.sessionID)
-        await inputSanitizer(
-          { tool: event.tool, sessionID: event.sessionID, callID: event.id },
-          { args: asRecord(event.input) },
-        )
-      })
+      const args = { args: asRecord(event.input) }
+      const signal = requestLifecycle.signal(event.sessionID)
+      const checkStatic = staticPaths && !isToolInList(event.tool, config.blockedTools)
+      try {
+        const collect = () => checkStatic ? staticPaths.collect(event.tool, args.args) : new Map<string, string>()
+        const initialPaths = collect()
+        let evaluatedArgs: string | undefined
+        let safetyRequirement: SafetyEvaluationResult | undefined
+        await runEvaluation(event.sessionID, async () => {
+          await sessionPermissionSync.sync(event.sessionID)
+          getSessionState(event.sessionID)
+          const intent = userIntent.source({
+            sessionID: event.sessionID, messageID: event.messageID, callID: event.id, tool: event.tool,
+          }, signal)
+          await inputSanitizer({ tool: event.tool, sessionID: event.sessionID, callID: event.id }, args, (verdict, binding) => {
+            safetyRequirement = verdict
+            evaluatedArgs = binding
+          }, intent)
+        })
+        const paths = collect()
+        if ([...initialPaths.keys()].some((key) => !paths.has(key))) {
+          throw new Error("Warden: Tool input changed a path that requires review.")
+        }
+        if (paths.size || evaluatedArgs !== undefined) {
+          const binding = JSON.stringify(args.args)
+          if (evaluatedArgs !== undefined && binding !== evaluatedArgs) {
+            throw new Error("Warden: Final tool input differs from the evaluated input.")
+          }
+          let approved = false
+          const recheck = () => {
+            if (signal.aborted || JSON.stringify(event.input) !== binding ||
+                JSON.stringify([...collect().keys()]) !== JSON.stringify([...paths.keys()])) {
+              throw new Error("Warden: Tool input or path policy changed while awaiting approval.")
+            }
+          }
+          try {
+            const reasons = [
+              ...(paths.size ? ["static path policy"] : []),
+              ...(safetyRequirement ? ["the safety evaluator"] : []),
+            ]
+            await pathReview.approve(event, [event.tool, ...paths.values()], signal,
+              `Warden: ${reasons.join(" and ")} require approval for this ${event.tool} call. Choose once to approve.`)
+            recheck()
+            approved = true
+          } finally {
+            try {
+              await auditLogger.log({
+                timestamp: new Date().toISOString(), tool: event.tool, hook: "before",
+                sessionId: event.sessionID, callId: event.id, detections: [], redactedCount: 0,
+                blocked: !approved, blockReason: approved ? undefined : "Required final tool approval was not granted",
+                safetyEvaluation: safetyRequirement,
+              })
+            } catch { /* audit failure is non-critical */ }
+          }
+          recheck()
+          staticPaths?.track(event, paths, signal)
+        }
+      } catch (error) {
+        staticPaths?.forget(event)
+        throw error
+      }
     })
 
     // tool.execute.after — output redaction over textual content, structured
@@ -876,6 +947,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
       engine,
     })
     await ctx.tool.hook("execute.after", async (event) => {
+      staticPaths?.forget(event)
       try {
         await runEvaluation(event.sessionID, () => executeAfter(event as ToolAfterEvent))
       } catch (error) {
@@ -889,6 +961,10 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
     // back onto the mutable evaluation.
     const permissionAdapter = createPermissionAdapter(permissionHandler)
     await ctx.permission.hook("evaluate", async (event) => {
+      if (pathReview.permissionHook(event as PermissionEvaluationEvent)) return
+      if (event.effect === "deny") return
+      if (staticPaths?.permissionBefore(event as PermissionEvaluationEvent)) return
+      const hostAsked = event.effect === "ask"
       // Fallback lazy sync for permission sources that bypass execute.before
       // (for example host-initiated assertions). The current event's effect was
       // already computed by the host, so this only narrows later evaluations;
@@ -896,8 +972,13 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
       try {
         await runEvaluation(event.sessionID, async () => {
           await sessionPermissionSync.sync(event.sessionID)
-          return permissionAdapter(event as PermissionEvaluationEvent)
+          const intent = event.source?.type === "tool" ? userIntent.source({
+            sessionID: event.sessionID, messageID: event.source.messageID, callID: event.source.id,
+            permissionAction: event.action,
+          }, requestLifecycle.signal(event.sessionID)) : undefined
+          return permissionAdapter(event as PermissionEvaluationEvent, intent)
         })
+        if (hostAsked && (event as PermissionEvaluationEvent).effect === "allow") event.effect = "ask"
       } catch (error) {
         if (!(error instanceof LlmRequestError)) throw error
         event.effect = "deny"
@@ -911,6 +992,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
     // LLM calls. It intentionally also covers user-created shells, so a
     // configured blocked path cannot be reached through a terminal.
     await ctx.shell.hook("create.before", async (event) => {
+      staticPaths?.shellBefore(event.command, event.cwd)
       await shellBackstop({ command: event.command, cwd: event.cwd })
       await envSanitizer({ cwd: event.cwd }, { env: event.env as Record<string, string> })
     })
@@ -942,6 +1024,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
           },
         },
       )
+      if (config.llm.enabled && config.llm.safetyEvaluator.enabled) userIntent.admit(event.sessionID, event.messageID)
     })
 
     // ─── Register Custom Tools ───

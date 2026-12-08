@@ -6,6 +6,7 @@ import type {
   PermissionDecision,
   PermissionInput,
   SafetyEvaluationResult,
+  SafetyIntentSource,
   SecurityGuardConfig,
   PluginClient,
 } from "../types.js"
@@ -93,6 +94,7 @@ export function createPermissionHandler(deps: PermissionHandlerDeps) {
   return async (
     input: PermissionInput,
     output: PermissionDecision,
+    intent?: SafetyIntentSource,
   ) => {
     const hookStart = Date.now()
     const { safetyEvaluator, evaluatedCalls, sessionAllowlist } = getState(input.sessionID)
@@ -564,7 +566,9 @@ export function createPermissionHandler(deps: PermissionHandlerDeps) {
       } catch { /* toast failure is non-critical */ }
     }
 
-    const safetyResult: SafetyEvaluationResult = await safetyEvaluator.evaluate(action, args)
+    const safetyResult: SafetyEvaluationResult = intent
+      ? await safetyEvaluator.evaluate(action, args, await intent())
+      : await safetyEvaluator.evaluate(action, args)
     diagnosticLogger?.decision("permission-handler", action, `Safety eval: ${safetyResult.recommendation} (risk=${safetyResult.riskLevel}${safetyResult.evaluationFailed ? ", evaluationFailed" : ""})`, {
       safe: safetyResult.safe,
       riskLevel: safetyResult.riskLevel,
@@ -614,6 +618,24 @@ export function createPermissionHandler(deps: PermissionHandlerDeps) {
       // failed evaluation must never let a later hook skip re-evaluation.
       debugLog?.(`Permission hook: action=${action} → DENIED (evaluator unavailable)`)
       diagnosticLogger?.hookEnd("permission-handler", action, callID ?? input.id, Date.now() - hookStart, { outcome: "deny", reason: "evaluationFailed" })
+      return
+    }
+
+    if (safetyResult.recommendation === "ask") {
+      // This hook cannot hold the authoritative tool boundary or prove the
+      // same final arguments. Do not set ask, allow, or the legacy dedup bit.
+      output.status = "deny"
+      output.message = "Warden: Permission denied — evaluator-requested review is unavailable on this surface."
+      diagnosticLogger?.hookEnd("permission-handler", action, callID ?? input.id, Date.now() - hookStart, {
+        outcome: "deny", reason: "same-call safety review unavailable",
+      })
+      try {
+        await auditLogger.log({
+          timestamp: new Date().toISOString(), tool: action, hook: "permission",
+          sessionId: input.sessionID, callId: callID ?? input.id, detections: [], redactedCount: 0,
+          blocked: true, blockReason: "Same-call safety review unavailable on permission surface", safetyEvaluation: safetyResult,
+        })
+      } catch { /* audit failure is non-critical */ }
       return
     }
 

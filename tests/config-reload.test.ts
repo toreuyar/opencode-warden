@@ -83,8 +83,8 @@ function fixture() {
     permission: { hook: hook("permission") }, shell: { hook: hook("shell") },
     event: { subscribe: () => (async function* () {})() },
   } as unknown as Plugin.Context
-  const call = () => hooks.get("tool.execute.before")!({
-    tool: "read", sessionID: "session", id: crypto.randomUUID(), input: { path: join(root, "notes.md") },
+  const call = (file = "notes.md") => hooks.get("tool.execute.before")!({
+    tool: "read", sessionID: "session", id: crypto.randomUUID(), input: { path: join(root, file) },
   })
   return { root, path, save, hooks, ctx, call, permissions,
     tools: () => tools, registrations: () => registrations, reloads: () => reloads }
@@ -132,6 +132,31 @@ describe("live Warden configuration", () => {
     f.save()
     await until(async () => { try { await f.call(); return true } catch { return false } })
     await f.hooks.get("session.http.request")!({})
+  })
+
+  test("changing global and project versions separately never activates partial V2 policy", async () => {
+    const f = fixture()
+    const globalDir = join(f.root, ".config", "opencode")
+    mkdirSync(globalDir, { recursive: true })
+    const global = join(globalDir, "opencode-warden.json")
+    writeFileSync(global, '{"version":1}')
+    cleanups.push((await warden.setup(f.ctx))!)
+    await f.call()
+
+    writeFileSync(global, '{"version":2,"llm":{"enabled":false},"pathRules":{"**":{"read":"allow"}}}')
+    await expect(f.call()).rejects.toThrow()
+    await until(() => f.reloads() >= 1)
+    await expect(f.call()).rejects.toThrow("configuration is invalid")
+    writeFileSync(f.path, '{"version":2,"pathRules":{"private.md":{"read":"block"}}}')
+    await until(() => f.reloads() >= 2)
+    await expect(f.call()).resolves.toBeUndefined()
+    await expect(f.call("private.md")).rejects.toThrow("blocked by static path policy")
+    writeFileSync(global, '{"version":1}')
+    await until(() => f.reloads() >= 3)
+    await expect(f.call()).rejects.toThrow("configuration is invalid")
+
+    f.save()
+    await until(async () => { try { await f.call(); return true } catch { return false } })
   })
 
   test("dashboard brief mode stays single-line and startup reports startup until reloaded", async () => {

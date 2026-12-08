@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { pathRulesSchema } from "./path-rules-schema.js"
 import { isAbsolute, normalize } from "path"
 
 const patternCategorySchema = z.enum([
@@ -136,6 +137,7 @@ const llmSafetyEvaluatorSchema = llmEndpointSchema.extend({
   providers: z.array(llmProviderSchema).optional(),
   tools: z.array(z.string()).optional(),
   blockThreshold: riskLevelSchema.optional(),
+  askThreshold: riskLevelSchema.optional(),
   warnThreshold: riskLevelSchema.optional(),
   bypassedCommands: z.array(z.string()).optional(),
   allowedOperations: z.array(z.string()).optional(),
@@ -187,17 +189,17 @@ const llmConfigSchema = z.object({
   outputSanitizer: llmOutputSanitizerSchema.optional(),
 })
 
-export const securityGuardConfigSchema = z.object({
+const sharedConfigSchema = z.object({
   categories: z.record(patternCategorySchema, z.boolean()).optional(),
   disabledPatterns: z.array(z.string()).optional(),
   customPatterns: z.array(customPatternSchema).optional(),
-  whitelistedPaths: z.array(z.string()).optional(),
-  blockedFilePaths: z.array(z.string()).optional(),
-  writeProtectedPaths: z.array(z.string()).optional(),
   redactOnWrite: z.boolean().optional(),
   redactionExemptPaths: z.array(z.string()).optional(),
   excludedTools: z.array(z.string()).optional(),
   blockedTools: z.array(z.string()).optional(),
+  interactive: z.boolean().optional(),
+  // Reject draft values instead of silently using the opposite polarity.
+  nonInteractive: z.never().optional(),
   sshOnlyMode: z.boolean().optional(),
   notifications: z.boolean().optional(),
   redactionEnabled: z.boolean().optional(),
@@ -209,4 +211,28 @@ export const securityGuardConfigSchema = z.object({
   llm: llmConfigSchema.optional(),
 })
 
+export const securityGuardConfigSchema = sharedConfigSchema.extend({
+  version: z.literal(1).optional(),
+  whitelistedPaths: z.array(z.string()).optional(),
+  blockedFilePaths: z.array(z.string()).optional(),
+  writeProtectedPaths: z.array(z.string()).optional(),
+  pathRules: z.never().optional(),
+})
+
+export const securityGuardV2ConfigSchema = sharedConfigSchema.extend({
+  version: z.literal(2),
+  pathRules: pathRulesSchema.optional(),
+  whitelistedPaths: z.never().optional(),
+  blockedFilePaths: z.never().optional(),
+  writeProtectedPaths: z.never().optional(),
+})
+
+export function parseVersionedConfig(value: unknown) {
+  return value !== null && typeof value === "object" &&
+    Object.hasOwn(value, "version") && (value as { version?: unknown }).version === 2
+    ? securityGuardV2ConfigSchema.safeParse(value)
+    : securityGuardConfigSchema.safeParse(value)
+}
+
 export type SecurityGuardUserConfig = z.infer<typeof securityGuardConfigSchema>
+export type SecurityGuardV2UserConfig = z.infer<typeof securityGuardV2ConfigSchema>

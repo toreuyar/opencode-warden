@@ -378,8 +378,7 @@ coverage, not a claim of equal accuracy across all models.
     "baseUrl": "http://localhost:11434/v1",
     "model": "llama3",
     "safetyEvaluator": {
-      "systemPrompt": "You are a CI/CD security evaluator. Only block commands that could leak secrets or destroy production data. All build and test commands are safe.",
-      "promptTemplate": "Evaluate this CI/CD tool call:\n\nTOOL: {{toolName}}\nARGS:\n{{args}}\n\nRespond with JSON: {\"safe\": true/false, \"riskLevel\": \"none/low/medium/high/critical\", \"riskDimensions\": [], \"explanation\": \"\", \"suggestedAlternative\": \"\", \"recommendation\": \"allow/warn/block\"}"
+      "promptTemplate": "Evaluate this CI/CD tool call by its actual effects, including build or test subprocesses.\n\nTOOL: {{toolName}}\nARGS:\n{{args}}\n\nUse the system prompt's verdict rules and JSON format."
     }
   }
 }
@@ -411,7 +410,7 @@ coverage, not a claim of equal accuracy across all models.
 |---|---|
 | `"block"` | Throw a per-call veto (typed `Tool.Error` on 2.0.29+; untyped rejection on 2.0.18–2.0.28); the AI sees the block reason |
 | `"permission"` | Deny on block, ask on warn, allow on allow; fall back to block if the permission hook does not fire |
-| `"warn"` | Show a warning and allow a genuine risky call to proceed |
+| `"warn"` | May warn and proceed below mandatory review/block floors; never waives required approval or a hard threshold block |
 
 In every mode, an **evaluator outage blocks** when the LLM is enabled. `warn`
 covers a genuine model verdict, not an infrastructure failure. If `llm.enabled`
@@ -431,6 +430,12 @@ rather than releasing it unsanitized.
 
 ## Permission System Integration
 
+A primary tool call that requires static or LLM review gets one Warden
+assertion after evaluation. A fresh `once` reply applies only to the pending
+invocation. A second invocation with identical arguments is evaluated again.
+This does not answer a separate native permission on OpenCode's behalf.
+See [tool-call approval](configuration.md#tool-call-approval-unreleased).
+
 When `safetyEvaluator.actionMode` is `"permission"`, Warden integrates with
 OpenCode's permission evaluation:
 
@@ -438,8 +443,9 @@ OpenCode's permission evaluation:
    - Warden runs deterministic checks and, when eligible, the LLM evaluation.
    - At or above `blockThreshold`, Warden denies; the denial message is carried
      back to the host.
-   - At or above `warnThreshold`, Warden asks so the user can decide with the
-     risk context.
+   - An evaluator `ask` on this separate permission-only surface denies; only the
+     primary tool evaluation can initiate Warden's one-time review. A legacy
+     `warn` verdict in permission mode maps to the host's `ask`.
    - Otherwise it allows.
    - The call id is recorded to avoid duplicate evaluation.
 2. **`tool.execute.before` still runs for every tool call:**

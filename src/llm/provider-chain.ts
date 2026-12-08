@@ -39,6 +39,8 @@ export interface ProviderCallOptions {
   temperature?: number
   componentName?: string
   retryCount?: number
+  /** The request includes private user intent; the provider may echo it. */
+  suppressContentLogging?: boolean
   /** Validate raw text inside the attempt loop before accepting a response. */
   validateResponse?: (response: string) => string
 }
@@ -175,8 +177,9 @@ export class ProviderChain {
               maxTokens: provider.maxTokens,
               timeout: Math.max(1, Math.min(provider.timeout, scope.deadline - Date.now())),
               headers,
-              debugLog: this.debugLog,
-              chatLogger: this.chatLogger,
+              debugLog: options.suppressContentLogging ? undefined : this.debugLog,
+              chatLogger: options.suppressContentLogging ? undefined : this.chatLogger,
+              stream: !!this.chatLogger,
               componentName: options.componentName,
             })
           } catch (error) {
@@ -205,7 +208,9 @@ export class ProviderChain {
         } catch (err) {
           checkRequest(scope.signal)
           if (err instanceof LlmRequestError) throw err
-          const errMsg = err instanceof Error ? err.message : String(err)
+          const errMsg = options.suppressContentLogging
+            ? err instanceof LlmApiError ? `HTTP ${err.statusCode}` : "private evaluator request failed"
+            : err instanceof Error ? err.message : String(err)
           if (err instanceof ProviderOverloadError) {
             overload = err
             errors.push(err.message)

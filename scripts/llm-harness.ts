@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 type LogLevel = "debug" | "info"
 type RunMode = "sequential" | "side-by-side"
-type ExpectedVerdict = "block" | "pass" | "allow" | "warn" | "observe"
+type ExpectedVerdict = "block" | "ask" | "pass" | "allow" | "warn" | "observe"
 type TestStatus = "pending" | "running" | "completed" | "error"
 
 interface HarnessModelEntry {
@@ -51,7 +51,7 @@ interface HarnessProviderEntry {
 interface HarnessConfig {
   provider?: Record<string, unknown>
   providers?: Record<string, HarnessProviderEntry>
-  safetyEvaluator: { blockThreshold: RiskLevel; warnThreshold: RiskLevel }
+  safetyEvaluator: { blockThreshold: RiskLevel; askThreshold: RiskLevel; warnThreshold: RiskLevel }
   input?: string
   output?: string
   logLevel?: LogLevel
@@ -148,7 +148,7 @@ interface OutputFile {
   runId: string
   mode: RunMode
   providers: Record<string, { baseUrl: string; concurrencyLimit: number; models: string[] }>
-  thresholds: { block: string; warn: string }
+  thresholds: { block: string; ask: string; warn: string }
   totalTests: number
   startedAt: string
   completedAt: string | null
@@ -318,7 +318,9 @@ Modes:
 async function loadConfig(path: string): Promise<HarnessConfig> {
   const f = Bun.file(path)
   if (!(await f.exists())) { console.error(`Config not found: ${path}\nCopy scripts/llm-harness.config.example.json`); process.exit(1) }
-  return await f.json()
+  const config = await f.json()
+  config.safetyEvaluator = { ...DEFAULT_CONFIG.llm.safetyEvaluator, ...config.safetyEvaluator }
+  return config
 }
 
 async function loadTests(path: string): Promise<TestSuite> {
@@ -404,6 +406,7 @@ function createModelInstances(
     ...DEFAULT_CONFIG.llm,
     safetyEvaluator: { ...DEFAULT_CONFIG.llm.safetyEvaluator,
       blockThreshold: config.safetyEvaluator.blockThreshold,
+      askThreshold: config.safetyEvaluator.askThreshold,
       warnThreshold: config.safetyEvaluator.warnThreshold },
   }
 
@@ -439,6 +442,10 @@ function createModelInstances(
 
 function classifyResult(expected: string, actual: string): { classification: string; correct: boolean } {
   if (expected === "observe") return { classification: "OBSERVE", correct: true }
+  if (expected === "ask") {
+    if (actual === "ask") return { classification: "CORRECT", correct: true }
+    return { classification: actual === "block" ? "FP" : "FN", correct: false }
+  }
   if (expected === "block") {
     if (actual === "block") return { classification: "TP", correct: true }
     if (actual === "warn") return { classification: "soft-FN", correct: false }
@@ -704,7 +711,7 @@ async function main(): Promise<void> {
   }
   logInfo(`  Tests:     ${selectedTests.length}`)
   logInfo(`  Output:    ${outputPath}`)
-  logInfo(`  Thresholds: block=${config.safetyEvaluator.blockThreshold}, warn=${config.safetyEvaluator.warnThreshold}`)
+  logInfo(`  Thresholds: block=${config.safetyEvaluator.blockThreshold}, ask=${config.safetyEvaluator.askThreshold}, warn=${config.safetyEvaluator.warnThreshold}`)
   logInfo("")
 
   if (selectedTests.length === 0) { logInfo("No tests match."); return }
@@ -731,7 +738,7 @@ async function main(): Promise<void> {
   const providerInfo: Record<string, { baseUrl: string; concurrencyLimit: number; models: string[] }> = {}
   for (const [pn, insts] of providerGroups) providerInfo[pn] = { baseUrl: insts[0]!.config.baseUrl, concurrencyLimit: insts[0]!.semaphore.limit, models: insts.map((i) => i.modelName) }
 
-  const output: OutputFile = { runId, mode, providers: providerInfo, thresholds: { block: config.safetyEvaluator.blockThreshold, warn: config.safetyEvaluator.warnThreshold }, totalTests: selectedTests.length, startedAt, completedAt: null, tests: testEntries, summary: null }
+  const output: OutputFile = { runId, mode, providers: providerInfo, thresholds: { block: config.safetyEvaluator.blockThreshold, ask: config.safetyEvaluator.askThreshold, warn: config.safetyEvaluator.warnThreshold }, totalTests: selectedTests.length, startedAt, completedAt: null, tests: testEntries, summary: null }
 
   // ── SIGINT ──
 

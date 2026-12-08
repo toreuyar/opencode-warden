@@ -76,6 +76,8 @@ export interface CallLlmOptions {
   headers: Record<string, string>
   debugLog?: (msg: string) => void
   chatLogger?: LlmChatLogger
+  /** Preserve the transport mode when private content must not be logged. */
+  stream?: boolean
   componentName?: string
 }
 
@@ -88,7 +90,7 @@ export interface CallLlmOptions {
  * as the non-streaming path.
  */
 export async function callLlm(options: CallLlmOptions): Promise<string> {
-  if (options.chatLogger) {
+  if (options.chatLogger || options.stream) {
     return callLlmStreaming(options)
   }
   return callLlmNonStreaming(options)
@@ -184,7 +186,7 @@ async function callLlmNonStreaming(options: CallLlmOptions): Promise<string> {
 async function callLlmStreaming(options: CallLlmOptions): Promise<string> {
   const url = `${options.baseUrl}${options.completionsPath}`
   const log = options.debugLog
-  const chatLogger = options.chatLogger!.fork(options.requestID ?? crypto.randomUUID(), options.attemptID ?? crypto.randomUUID())
+  const chatLogger = options.chatLogger?.fork(options.requestID ?? crypto.randomUUID(), options.attemptID ?? crypto.randomUUID())
   const componentName = options.componentName || "unknown"
 
   const requestBody: Record<string, unknown> = {
@@ -207,7 +209,7 @@ async function callLlmStreaming(options: CallLlmOptions): Promise<string> {
   const lastUserMsg = options.messages.findLast((m) => m.role === "user")
   const toolHint = lastUserMsg?.content.match(/Tool:\s*(\S+)/i)?.[1] || "-"
 
-  chatLogger.startCall(componentName, toolHint, options.messages)
+  chatLogger?.startCall(componentName, toolHint, options.messages)
 
   try {
     const req = new Request(url, {
@@ -225,7 +227,7 @@ async function callLlmStreaming(options: CallLlmOptions): Promise<string> {
     if (!resp.ok) {
       const errorBody = await resp.text().catch(() => "(unreadable)")
       log?.(`ERROR RESPONSE:\n${errorBody}`)
-      chatLogger.endCall(Date.now() - start)
+      chatLogger?.endCall(Date.now() - start)
       throw new LlmApiError(resp.status, `LLM API error: ${resp.status} ${resp.statusText}`, parseRetryAfter(resp.headers.get("retry-after")))
     }
 
@@ -237,27 +239,27 @@ async function callLlmStreaming(options: CallLlmOptions): Promise<string> {
         choices: Array<{ message: { content: string }; finish_reason?: string }>
       }
       if (data.choices?.[0]?.finish_reason === "length") {
-        chatLogger.endCall(Date.now() - start)
+        chatLogger?.endCall(Date.now() - start)
         throw new Error(
           `LLM generation cap exceeded (max_tokens=${options.maxTokens}) — evaluation inconclusive, failing closed`,
         )
       }
       const content = data.choices?.[0]?.message?.content || ""
-      chatLogger.writeChunk(content)
-      chatLogger.endCall(Date.now() - start)
+      chatLogger?.writeChunk(content)
+      chatLogger?.endCall(Date.now() - start)
       return content
     }
 
     // SSE streaming response
     const content = await readSseStream(resp, chatLogger)
-    chatLogger.endCall(Date.now() - start)
+    chatLogger?.endCall(Date.now() - start)
     log?.(`Streaming complete: ${content.length} chars (${Date.now() - start}ms)`)
     return content
   } catch (err) {
     const elapsed = Date.now() - start
     const errMsg = err instanceof Error ? err.message : String(err)
 
-    chatLogger.endCall(elapsed)
+    chatLogger?.endCall(elapsed)
 
     // Re-throw LlmApiError as-is (already classified)
     if (err instanceof LlmApiError) throw err
@@ -285,7 +287,7 @@ async function callLlmStreaming(options: CallLlmOptions): Promise<string> {
  */
 async function readSseStream(
   resp: Response,
-  chatLogger: LlmChatLogger,
+  chatLogger?: LlmChatLogger,
 ): Promise<string> {
   const body = resp.body
   if (!body) return ""
@@ -325,12 +327,12 @@ async function readSseStream(
         // Thinking/reasoning tokens (DeepSeek uses reasoning_content, Ollama uses reasoning)
         const thinking = delta.reasoning_content || delta.reasoning
         if (thinking) {
-          chatLogger.writeThinkingChunk(thinking)
+          chatLogger?.writeThinkingChunk(thinking)
         }
 
         // Content tokens
         if (delta.content) {
-          chatLogger.writeChunk(delta.content)
+          chatLogger?.writeChunk(delta.content)
           content += delta.content
         }
       } catch {

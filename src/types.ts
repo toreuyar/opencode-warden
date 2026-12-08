@@ -215,6 +215,7 @@ export interface ConfigLoadFailure {
 }
 
 export interface LoadConfigResult {
+  pathRuleLayers?: readonly PathRuleLayer[]
   config: SecurityGuardConfig
   warnings: string[]
   /**
@@ -329,6 +330,18 @@ export interface CustomPatternConfig {
   confidence: ConfidenceLevel
 }
 
+/** Draft path policy vocabulary; not part of the active configuration yet. */
+export type PathAccessMode = "read" | "write"
+export type PathRuleAction = "allow" | "block" | "ask"
+export type PathRules = Record<string, Partial<Record<PathAccessMode, PathRuleAction>>>
+export type PathRuleSource = "project" | "global"
+export type PathRuleEntry = readonly [selector: string, rule: PathRules[string]]
+export type PathRuleLayer = { source: PathRuleSource; entries: readonly PathRuleEntry[] }
+export type PathRuleMatch =
+  | { kind: "no-match" }
+  | { kind: "missing-action"; selector: string }
+  | { kind: "action"; selector: string; action: PathRuleAction }
+
 export interface SecurityGuardConfig {
   categories: Record<PatternCategory, boolean>
   disabledPatterns: string[]
@@ -349,6 +362,8 @@ export interface SecurityGuardConfig {
   redactionExemptPaths: string[]
   excludedTools: string[]
   blockedTools: string[]
+  /** Default false. True permits verified same-call prompts for eligible static path asks. */
+  interactive: boolean
   sshOnlyMode: boolean
   notifications: boolean
   // Master kill switch for in-place secret redaction. When false, Warden
@@ -382,6 +397,7 @@ export interface SecurityGuardConfig {
       providers: LlmProviderConfig[]
       tools: string[]
       blockThreshold: RiskLevel
+      askThreshold: RiskLevel
       warnThreshold: RiskLevel
       bypassedCommands: string[]
       allowedOperations: string[]
@@ -455,6 +471,13 @@ export interface LlmMessage {
   content: string
 }
 
+export type SafetyIntentContext =
+  | { status: "included"; attachments: "none" | "not-supplied"; text: string }
+  | { status: "omitted-too-large"; attachments: "none" | "not-supplied" }
+  | { status: "unavailable"; attachments: "none" | "not-supplied" | "unknown" }
+
+export type SafetyIntentSource = () => Promise<SafetyIntentContext>
+
 export interface LlmSanitizeFinding {
   sensitive: string
   category: string
@@ -486,7 +509,7 @@ export interface SafetyEvaluation {
   riskDimensions: RiskDimension[]
   explanation: string
   suggestedAlternative: string
-  recommendation: "allow" | "warn" | "block"
+  recommendation: "allow" | "warn" | "ask" | "block"
 }
 
 /**
@@ -496,6 +519,8 @@ export interface SafetyEvaluation {
  * verdict. Callers must block/deny on it regardless of `actionMode`.
  */
 export interface SafetyEvaluationResult extends SafetyEvaluation {
+  /** A block in a mandatory review/deny tier cannot be downgraded in warn mode. */
+  reviewThresholdBlocked?: true
   evaluationFailed?: boolean
   providerOverloaded?: boolean
   requestFailure?: LlmRequestFailure

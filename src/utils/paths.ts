@@ -153,7 +153,7 @@ function normalizeForMatch(filePath: string): string {
   return normalize(filePath).replace(/\\/g, "/")
 }
 
-function toAbsolutePath(filePath: string, cwd?: string): string {
+export function toAbsolutePath(filePath: string, cwd?: string): string {
   if (filePath.startsWith("~/")) {
     const home = process.env.HOME || process.env.USERPROFILE || ""
     if (home) return resolve(home, filePath.slice(2))
