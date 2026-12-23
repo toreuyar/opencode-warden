@@ -91,6 +91,39 @@ function fixture() {
 }
 
 describe("live Warden configuration", () => {
+  test("invalid System One responses block in warn mode until strategy reload", async () => {
+    const f = fixture()
+    const requests: string[] = []
+    const server = Bun.serve({
+      hostname: "127.0.0.1", port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname
+        requests.push(path)
+        if (path === "/v1/systemone") return Response.json({ model: "decision", answers: {} })
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          safe: true, riskLevel: "none", recommendation: "allow", riskDimensions: [],
+          explanation: "test", suggestedAlternative: "",
+        }) } }] })
+      },
+    })
+    const baseUrl = `http://127.0.0.1:${server.port}/v1`
+    const save = (strategy: string) => f.save({ llm: {
+      enabled: true, debug: false, safetyEvaluator: { actionMode: "warn" },
+      providers: [{ baseUrl, model: "reason", timeout: 2000, completionsPath: "/chat/completions" }],
+      outputSanitizer: { enabled: false }, outputTriage: { enabled: false }, outputTextTriage: { enabled: false },
+      systemOne: { strategy, providers: [{ baseUrl, model: "decision" }] },
+    } })
+    save("cascade")
+    cleanups.push(() => server.stop(true))
+    cleanups.push((await warden.setup(f.ctx))!)
+    await expect(f.call()).rejects.toThrow()
+    expect(requests).toEqual(["/v1/systemone"])
+    save("systemTwo")
+    await until(() => f.reloads() >= 1)
+    await f.call()
+    expect(requests).toEqual(["/v1/systemone", "/v1/chat/completions"])
+  })
+
   test("atomic saves refresh enforcement and tool snapshots without registering more hooks", async () => {
     const f = fixture()
     cleanups.push((await warden.setup(f.ctx))!)

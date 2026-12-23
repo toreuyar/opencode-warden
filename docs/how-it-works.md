@@ -283,8 +283,38 @@ id is `pii-ipv4`; use `disabledPatterns` to disable individual patterns and
 
 ## LLM Integration
 
-Warden uses any **OpenAI-compatible** chat completions API, including Ollama,
+Warden's reasoning evaluator (System Two) and sanitizer use an
+**OpenAI-compatible** chat completions API, including Ollama,
 llama.cpp, vLLM, LM Studio, OpenAI, Azure OpenAI, and compatible gateways.
+
+### System One decision models (unreleased)
+
+System One is optional. It asks a separate `/v1/systemone` endpoint about
+observable properties of a call or its output. A Noul answer supplies the
+probability of “yes”; a Choice answer supplies a label, distribution and
+confidence. Warden checks the response against the [fixed v1 questionnaire](../src/llm/system-one-v1.json).
+There is no overall model-generated safety score.
+
+1. Existing deterministic checks and eligibility rules run first. For an
+   eligible call, System One receives up to 39 questions in one request.
+   Without associated user text, Warden omits the two intent questions.
+2. `consensus` stops on a veto and otherwise requires independent reasoning.
+   `cascade` can skip reasoning only for a [designated exact read](configuration.md#safety-strategies).
+   Standalone `systemOne` blocks all other evaluated calls. `systemTwo`
+   remains the default. The optional complexity precheck uses the reasoning
+   chain and is incompatible with standalone safety.
+3. A malformed answer or failed request can retry or use another configured
+   decision provider. Exhaustion blocks the operation. Only a valid assessment
+   can route a call to reasoning. The reasoning prompt and history never
+   receive classifier answers or escalation reasons.
+4. Output is a separate decision. When `outputVeto` is enabled, 18 questions
+   screen the actual regex-processed text in place of the usual triage shortcuts.
+   Screening can withhold output. A pass still requires independent
+   sanitization. A classifier cannot identify and verify exact replacements.
+
+The [CLM measurements](system-one-benchmark.md) explain why Warden recommends
+keeping reasoning enabled. See [setup and verification](use-cases.md#9-system-one-consensus-trial)
+for a local experiment.
 
 ### Safety Evaluator
 
@@ -348,6 +378,9 @@ The evaluator can retain a sliding window of conversation history:
 
 ## Customizing Prompts
 
+The templates below apply to chat providers. The System One v1 questions
+are bundled with Warden and cannot be changed through chat templates.
+
 The components below support configurable prompts. The optional shell
 complexity precheck has a fixed prompt and strict structural verdict schema. Set
 `systemPrompt` to replace system-level instructions and `promptTemplate` to
@@ -377,6 +410,9 @@ coverage, not a claim of equal accuracy across all models.
     "enabled": true,
     "baseUrl": "http://localhost:11434/v1",
     "model": "llama3",
+    "timeout": 60000,
+    "healthCheckPath": "/models",
+    "completionsPath": "/chat/completions",
     "safetyEvaluator": {
       "promptTemplate": "Evaluate this CI/CD tool call by its actual effects, including build or test subprocesses.\n\nTOOL: {{toolName}}\nARGS:\n{{args}}\n\nUse the system prompt's verdict rules and JSON format."
     }

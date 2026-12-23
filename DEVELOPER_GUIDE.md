@@ -2,6 +2,18 @@
 
 This document provides an in-depth walkthrough of the OpenCode Warden codebase for contributors and maintainers. It covers the project structure, every module's internal workings, data flows, algorithms, design decisions, and patterns used throughout the code.
 
+### Experimental System One integration
+
+`src/llm/system-one.ts` applies the [decision rules](docs/configuration.md#system-one-experimental)
+to a [versioned catalog](src/llm/system-one-v1.json). `SafetyEvaluator` calls
+it before chat dispatch for tool calls, dry runs and file execution.
+`LlmSanitizer` runs the optional output veto on regex-processed text before
+independent sanitization. Neither classifier output nor routing metadata enters
+`ConversationContext`. The separate `ProviderChain` uses the same request
+scope, retry, queue and reload lifecycle with a non-streaming JSON body.
+Validation happens inside each attempt. Test with `bun test tests/system-one.test.ts`;
+see the [research archive](docs/system-one-benchmark.md) before changing wording.
+
 ## Table of Contents
 
 - [Project Setup](#project-setup)

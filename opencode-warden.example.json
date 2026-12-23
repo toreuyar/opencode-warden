@@ -117,6 +117,25 @@
   },
 
   "llm": {
+    "systemOne": {
+      "strategy": "systemTwo",
+      "outputVeto": false,
+      "providers": [
+        {
+          "name": "local-clm",
+          "baseUrl": "http://127.0.0.1:9292/v1",
+          "model": "clm-latest",
+          "completionsPath": "/systemone",
+          "timeout": 120000,
+          "requestPolicy": { "concurrency": 1, "maxAttempts": 1 }
+        }
+      ],
+      "earlyReadPaths": [],
+      "maxStateBytes": 1500,
+      "maxIndicator": 0.05,
+      "minChoice": 0.95,
+      "vetoThreshold": 0.95
+    },
     "enabled": true,
     "debug": true,
     "baseUrl": "http://localhost:11434/v1",

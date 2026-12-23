@@ -341,6 +341,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
     let debugLog: ((msg: string) => void) | undefined
     let sanitizerChain: ProviderChain | null = null
     let safetyChain: ProviderChain | null = null
+    let decisionChain: ProviderChain | undefined
     let outputTriage: OutputTriageEvaluator | null = null
     let outputTextTriage: OutputTextTriageEvaluator | null = null
     const providerChains: ProviderChain[] = []
@@ -366,7 +367,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
           ? Math.min(...providerChains.map((chain) => chain.getTotalTimeout()))
           : DEFAULT_REQUEST_POLICY.totalTimeoutMs,
       }, run)
-    const makeChain = (component: "outputSanitizer" | "safetyEvaluator" | "outputTriage" | "outputTextTriage") => {
+    const makeChain = (component: "outputSanitizer" | "safetyEvaluator" | "outputTriage" | "outputTextTriage" | "systemOne") => {
       const chain = new ProviderChain(config.llm[component].providers, debugLog, llmChatLogger, `${directory}:${component}`)
       providerChains.push(chain)
       shared.cancel.push(() => {
@@ -401,13 +402,16 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
       // Each component uses its own providers (already resolved by config inheritance)
       sanitizerChain = makeChain("outputSanitizer")
       safetyChain = makeChain("safetyEvaluator")
+      if (config.llm.systemOne.strategy !== "systemTwo" || config.llm.systemOne.outputVeto) {
+        decisionChain = makeChain("systemOne")
+      }
 
-      if (config.llm.outputTriage.enabled) {
+      if (!config.llm.systemOne.outputVeto && config.llm.outputTriage.enabled) {
         const triageChain = makeChain("outputTriage")
         outputTriage = new OutputTriageEvaluator(config.llm.outputTriage, triageChain, debugLog)
       }
 
-      if (config.llm.outputTextTriage.enabled) {
+      if (!config.llm.systemOne.outputVeto && config.llm.outputTextTriage.enabled) {
         const textTriageChain = makeChain("outputTextTriage")
         outputTextTriage = new OutputTextTriageEvaluator(config.llm.outputTextTriage, textTriageChain, debugLog)
       }
@@ -415,7 +419,7 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
       // Start health requests only after the generation becomes active.
       shared.activate.push(() => {
       // Health check (non-blocking — don't block plugin startup)
-      runEvaluation("__health__", () => sanitizerChain!.healthCheck()).then((healthy) => {
+      if (config.llm.outputSanitizer.enabled) runEvaluation("__health__", () => sanitizerChain!.healthCheck()).then((healthy) => {
         if (!healthy) {
           client.app.log({
             body: {
@@ -494,10 +498,10 @@ async function createRuntime(ctx: Plugin.Context, shared: ConfigRuntimeShared) {
         return files
       })(),
       llmSanitizer: config.llm.enabled && sanitizerChain
-        ? new LlmSanitizer(config.llm, sanitizerChain, debugLog)
+        ? new LlmSanitizer(config.llm, sanitizerChain, debugLog, decisionChain)
         : null,
       safetyEvaluator: config.llm.enabled && safetyChain
-        ? new SafetyEvaluator(config.llm, safetyChain, debugLog, config.indirectExecution)
+        ? new SafetyEvaluator(config.llm, safetyChain, debugLog, config.indirectExecution, decisionChain)
         : null,
       lastAccessed: Date.now(),
     })

@@ -6,6 +6,7 @@ import type {
   SecurityGuardConfig,
 } from "../types.js"
 import { ConversationContext } from "./context.js"
+import { SystemOne } from "./system-one.js"
 import { ProviderOverloadError, PROVIDER_OVERLOAD_MESSAGE } from "./request-queue.js"
 import { LlmRequestError, requestFailureMessage } from "./request-context.js"
 import {
@@ -144,6 +145,7 @@ function normalizeRiskDimensions(raw: unknown): RiskDimension[] {
 }
 
 export class SafetyEvaluator {
+  private decisions: SystemOne
   private context: ConversationContext
   private config: SecurityGuardConfig["llm"]["safetyEvaluator"]
   private indirectExecutionConfig?: SecurityGuardConfig["indirectExecution"]
@@ -158,7 +160,9 @@ export class SafetyEvaluator {
     providerChain: ProviderChain,
     debugLog?: (msg: string) => void,
     indirectExecutionConfig?: SecurityGuardConfig["indirectExecution"],
+    decisionChain?: ProviderChain,
   ) {
+    this.decisions = new SystemOne(llmConfig.systemOne, decisionChain)
     this.config = llmConfig.safetyEvaluator
     this.indirectExecutionConfig = indirectExecutionConfig
     this.debugLog = debugLog
@@ -329,6 +333,8 @@ export class SafetyEvaluator {
     const exchange = this.context.beginExchange(prompt)
 
     try {
+      const decision = await this.decisions.safety(tool, args, intent)
+      if (decision) return decision
       const response = await this.providerChain.call(
         withIntent(exchange.messages, intent),
         {
@@ -422,6 +428,8 @@ export class SafetyEvaluator {
     ]
 
     try {
+      const decision = await this.decisions.safety(tool, args, UNAVAILABLE_INTENT)
+      if (decision) return decision
       const response = await this.providerChain.call(
         withIntent(messages, UNAVAILABLE_INTENT),
         { componentName: "safety-evaluator-dryrun", validateResponse: (raw) => this.validateResponse(raw) },
@@ -485,6 +493,8 @@ export class SafetyEvaluator {
     ]
 
     try {
+      const decision = await this.decisions.safety("file-execution", { command, filePath, fileContent, writtenByAgent }, intent)
+      if (decision) return decision
       const response = await this.providerChain.call(
         withIntent(messages, intent),
         {
@@ -544,7 +554,7 @@ export class SafetyEvaluator {
     if (riskOrder >= blockOrder || evaluation.recommendation === "block") {
       return {
         ...evaluation, recommendation: "block", safe: false,
-        ...(riskOrder >= blockOrder || riskOrder >= askOrder ? { reviewThresholdBlocked: true } : {}),
+        ...(this.decisions.requiresConsensus || riskOrder >= blockOrder || riskOrder >= askOrder ? { reviewThresholdBlocked: true } : {}),
       }
     }
     if (riskOrder >= askOrder || evaluation.recommendation === "ask") {

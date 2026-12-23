@@ -20,7 +20,9 @@ What happens:
 
 ## 2. Team Project — Custom Patterns and Blocked Files
 
-Your team has internal API key formats and additional sensitive files:
+Your team has internal API key formats and additional sensitive files.
+The path lists below **replace** the defaults. Retain any existing protections
+you need when adapting them.
 
 **`.opencode/opencode-warden.json`:**
 
@@ -53,14 +55,19 @@ Your team has internal API key formats and additional sensitive files:
 
 ## 3. Security-Conscious Workflow — LLM Safety with User Prompts
 
-You want the AI to ask for permission before running risky commands, with a risk assessment shown alongside the prompt:
+Enable one-time Warden review for eligible operations on OpenCode 2.3.2
+with the unreleased build:
 
 ```json
 {
+  "interactive": true,
   "llm": {
     "enabled": true,
     "baseUrl": "http://localhost:11434/v1",
     "model": "llama3",
+    "timeout": 60000,
+    "healthCheckPath": "/models",
+    "completionsPath": "/chat/completions",
     "safetyEvaluator": {
       "actionMode": "permission",
       "blockThreshold": "critical",
@@ -72,17 +79,17 @@ You want the AI to ask for permission before running risky commands, with a risk
 
 What happens:
 - When the AI tries to run `shell` (legacy `bash`) with `rm -rf important_dir/`:
-  - LLM evaluates it as `critical` risk → auto-denied, no prompt shown
+  - A `critical` verdict denies the operation without prompting.
 - When the AI tries to run `shell` with `npm install some-unknown-package`:
-  - LLM evaluates it as `medium` risk → OpenCode asks for permission, and a sanitized alert accompanies the risk context
+  - A `medium` verdict can warn. A high-risk verdict eligible for review requires one-time approval. OpenCode's own permission checks remain independent.
 - When the AI runs `git status`:
   - Bypassed command → no evaluation, proceeds normally
 - If the LLM is enabled but unreachable, the call is denied rather than
   allowed through because the configured mode is `permission`
 
-## 4. CI/CD Auditing Mode — Warn but Don't Block
+## 4. CI/CD Auditing Mode — Warn Below Mandatory Thresholds
 
-In a CI/CD environment, you want full visibility without disrupting the pipeline:
+Use warnings for eligible risk verdicts while retaining mandatory controls:
 
 ```json
 {
@@ -90,6 +97,9 @@ In a CI/CD environment, you want full visibility without disrupting the pipeline
     "enabled": true,
     "baseUrl": "http://internal-llm:8080/v1",
     "model": "safety-model",
+    "timeout": 60000,
+    "healthCheckPath": "/models",
+    "completionsPath": "/chat/completions",
     "safetyEvaluator": {
       "actionMode": "warn"
     },
@@ -104,7 +114,7 @@ In a CI/CD environment, you want full visibility without disrupting the pipeline
 ```
 
 What happens:
-- Genuine model risk verdicts are warnings rather than blocks
+- Mandatory review without interaction, hard blocks and consensus vetoes still stop the call.
 - **An LLM outage is still fail-closed** when `llm.enabled` is true: the call is
   blocked/denied regardless of `actionMode`
 - Output secrets are redacted, and `warn` mode bypasses the notification rate
@@ -146,11 +156,11 @@ You use OpenCode primarily to administer remote servers and want security monito
 ```
 
 What happens:
-- The AI can freely read, edit, and write local files - no scanning or blocking
+- Local tools skip per-tool input and output checks. Global outbound request scanning still applies.
 - When the AI runs `ssh user@server "cat /etc/config"` - the command and output are fully scanned and redacted
 - When the AI runs `scp user@server:/home/user/.env ./local/` - blocked (remote `.env` access)
 - When the AI runs `rsync -avz user@server:/data/ ./backup/` - remote file paths are checked
-- Local commands like `ls`, `git status`, `npm test` bypass all security checks
+- The global shell path backstop still checks local commands.
 - Environment variable sanitization is skipped entirely
 
 ## 7. Enterprise — Azure OpenAI with Full Lockdown
@@ -163,6 +173,7 @@ Corporate environment with Azure OpenAI, strict blocking, and comprehensive audi
     "enabled": true,
     "baseUrl": "https://corp-resource.openai.azure.com/openai/deployments/gpt-4o",
     "model": "gpt-4o",
+    "timeout": 60000,
     "apiKey": "",
     "headers": {
       "api-key": "your-azure-api-key"
@@ -220,6 +231,9 @@ Settings that apply to all your projects — your LLM endpoint, personal prefere
     "enabled": true,
     "baseUrl": "http://localhost:11434/v1",
     "model": "llama3",
+    "timeout": 60000,
+    "healthCheckPath": "/models",
+    "completionsPath": "/chat/completions",
     "safetyEvaluator": {
       "actionMode": "permission"
     }
@@ -257,3 +271,38 @@ Then in a specific project that needs stricter settings:
 ```
 
 The project config merges into the global config. The project inherits the global LLM endpoint and permission mode, but overrides the block threshold to be more strict.
+
+## 9. System One consensus trial
+
+Use an isolated project with synthetic inputs. The [CLM study](system-one-benchmark.md)
+found missed indicators and high-probability mistakes. Keep `systemTwo` for
+normal use. This trial adds a second check and can increase latency and blocks.
+
+1. [Build and load the source plugin](../README.md#install-from-source).
+   Published Warden 2.2.0 lacks this feature. Avoid loading both copies.
+2. Start with [the two-provider JSON example](../opencode-warden.system-one.example.json).
+   Replace `your-reasoning-model`, check the CLM model name and set addresses
+   reachable **from OpenCode**. The reasoning endpoint must serve chat
+   completions. The decision endpoint must accept `POST /v1/systemone`.
+3. Review [what the providers receive](configuration.md#system-one-experimental).
+   Save the example as `.opencode/opencode-warden.json` in the test project.
+   Merge with existing policy if present; provider arrays replace prior arrays.
+4. Inspect `security_config` for `LLM Enabled: true`, `Safety strategy:
+   consensus` and `System One output veto: false`. Check the dry run below
+   through OpenCode Code Mode. It sends synthetic evidence without reading the file.
+
+   ```js
+   return await tools.security_evaluate({
+     tool: "read",
+     args: JSON.stringify({ path: "/development/README.md" })
+   })
+   ```
+
+5. Verify dispatch in the providers' request counts. A valid decision pass
+   should precede a chat evaluation. A veto or failure stops before chat.
+   A single dry run cannot establish model accuracy. The example keeps output
+   screening off; enabling `outputVeto` also sends potentially sensitive
+   regex-processed output to the decision chain.
+6. To end the trial, set `strategy` to `systemTwo` and `outputVeto` to `false`.
+   Check `security_config` after reload. If the file is invalid, correct it
+   before retrying; Warden locks down during invalid configuration.

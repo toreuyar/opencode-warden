@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "llm": {
+    "enabled": true,
+    "debug": false,
+    "providers": [
+      {
+        "name": "local-reasoning",
+        "baseUrl": "http://127.0.0.1:11434/v1",
+        "model": "your-reasoning-model",
+        "completionsPath": "/chat/completions",
+        "healthCheckPath": "/models",
+        "timeout": 120000,
+        "requestPolicy": { "concurrency": 1, "maxAttempts": 1 }
+      }
+    ],
+    "systemOne": {
+      "strategy": "consensus",
+      "providers": [
+        {
+          "name": "local-clm",
+          "baseUrl": "http://127.0.0.1:9292/v1",
+          "model": "clm-latest",
+          "completionsPath": "/systemone",
+          "timeout": 120000,
+          "requestPolicy": { "concurrency": 1, "maxAttempts": 1 }
+        }
+      ],
+      "outputVeto": false,
+      "earlyReadPaths": [],
+      "maxStateBytes": 1500,
+      "maxIndicator": 0.05,
+      "minChoice": 0.95,
+      "vetoThreshold": 0.95
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import type { DetectionEngine } from "../detection/engine.js"
 import { ProviderOverloadError } from "../llm/request-queue.js"
 import { LlmRequestError } from "../llm/request-context.js"
+import { OutputVeto } from "../llm/system-one.js"
 import type { AuditLogger } from "../audit/index.js"
 import type { SessionStats } from "../audit/session-stats.js"
 import type { LlmSanitizer } from "../llm/index.js"
@@ -324,6 +325,7 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
     // Also skip when path is redaction-exempt.
     let llmDetections = 0
     let llmBlocked = false
+    let vetoed = false
 
     // The sanitizer component is enabled for this tool when the LLM and output
     // sanitizer are enabled and this tool is in its configured list. If that is
@@ -370,7 +372,8 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
       // Deterministic bypass: skip LLM entirely for commands whose output is known safe
       // Check this FIRST — bypassed commands should not be subject to size limits
       let outputBypassed = false
-      if (isOutputBypassed(input.tool, input.args)) {
+      const requireScreening = config.llm.systemOne.outputVeto
+      if (!requireScreening && isOutputBypassed(input.tool, input.args)) {
         outputBypassed = true
         debugLog?.(
           `Output hook: tool=${input.tool} → OUTPUT BYPASSED (deterministic: command output known safe)`,
@@ -412,7 +415,7 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
 
       // Skip LLM if regex found nothing and skipWhenRegexClean is enabled
       const shouldSkip =
-        !llmBlocked && !outputBypassed && config.llm.outputSanitizer.skipWhenRegexClean && totalDetections === 0
+        !requireScreening && !llmBlocked && !outputBypassed && config.llm.outputSanitizer.skipWhenRegexClean && totalDetections === 0
 
       if (shouldSkip) {
         debugLog?.(
@@ -443,7 +446,7 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
 
       // Layer 1: Command triage — ask lightweight LLM if this command's output needs sanitization
       let commandTriagedClean = false
-      if (!shouldSkip && !llmBlocked && !outputBypassed && outputTriage && outputTriage.isEnabled()) {
+      if (!requireScreening && !shouldSkip && !llmBlocked && !outputBypassed && outputTriage && outputTriage.isEnabled()) {
         try {
           const triageResult = await outputTriage.evaluate(input.tool, input.args || {})
           if (!triageResult.needsSanitization) {
@@ -484,7 +487,7 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
 
       // Layer 2: Text triage — scan actual output text for secrets (if command triage didn't clear it)
       let textTriagedClean = false
-      if (!shouldSkip && !llmBlocked && !outputBypassed && !commandTriagedClean && outputTextTriage && outputTextTriage.isEnabled()) {
+      if (!requireScreening && !shouldSkip && !llmBlocked && !outputBypassed && !commandTriagedClean && outputTextTriage && outputTextTriage.isEnabled()) {
         try {
           const textTriageResult = await outputTextTriage.evaluate(input.tool, input.args || {}, output.output)
           if (!textTriageResult.needsSanitization) {
@@ -583,11 +586,13 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
           const isTimeout = errMsg.includes("timed out")
 
           // Fail closed: block output regardless of error type
+          vetoed = err instanceof OutputVeto
           debugLog?.(
-            `Output hook: tool=${input.tool} → LLM sanitization ${isTimeout ? "TIMED OUT" : isParseError ? "PARSE ERROR" : isInconsistency ? "INCONSISTENCY" : "FAILED"} — BLOCKING output for safety: ${errMsg}`,
+            `Output hook: tool=${input.tool} → LLM sanitization ${vetoed ? "VETO" : isTimeout ? "TIMED OUT" : isParseError ? "PARSE ERROR" : isInconsistency ? "INCONSISTENCY" : "FAILED"} — BLOCKING output for safety: ${errMsg}`,
           )
           llmBlocked = true
-          output.output = err instanceof LlmRequestError ? `[BLOCKED] Output withheld — ${err.message}` : err instanceof ProviderOverloadError
+          output.output = vetoed ? "[BLOCKED] Output withheld by security policy"
+            : err instanceof LlmRequestError ? `[BLOCKED] Output withheld — ${err.message}` : err instanceof ProviderOverloadError
             ? "[BLOCKED] LLM provider overloaded by concurrent requests — output withheld; retry later"
             : isInconsistency
             ? "[BLOCKED] LLM reported secrets but provided no findings — output withheld for safety"
@@ -602,7 +607,7 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
             try {
               await client.tui.showToast({
                 body: {
-                  message: isInconsistency
+                  message: vetoed ? `🛡 Output blocked: policy veto for ${input.tool}` : isInconsistency
                     ? `🛡 Output blocked: LLM inconsistency for ${input.tool}`
                     : isParseError
                       ? `🛡 Output blocked: LLM response unparseable for ${input.tool} (LLM connected)`
@@ -632,7 +637,7 @@ export function createOutputRedactor(deps: OutputRedactorDeps) {
         confidence: "high" as const,
       })),
       blocked: llmBlocked,
-      blockReason: llmBlocked
+      blockReason: vetoed ? "System One output veto" : llmBlocked
         ? "LLM sanitizer unreachable or failed — output blocked for safety"
         : redactionExempt
           ? redactionGloballyDisabled

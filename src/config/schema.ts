@@ -163,6 +163,21 @@ const llmOutputTextTriageSchema = llmEndpointSchema.extend({
 })
 
 const llmConfigSchema = z.object({
+  systemOne: z.strictObject({
+    strategy: z.enum(["systemTwo", "consensus", "cascade", "systemOne"]).optional(),
+    outputVeto: z.boolean().optional(),
+    providers: z.array(llmProviderSchema.extend({
+      baseUrl: z.string().url().refine(s => /^https?:\/\//.test(s) && !/[?#]/.test(s)),
+      model: z.string().trim().min(1),
+      completionsPath: z.string().regex(/^\/[^/?#][^?#]*$/).optional(),
+    }).strict()).optional(),
+    earlyReadPaths: z.array(z.string().regex(/^\/(?:[\w.-]+\/)*[\w.-]+$/)
+      .refine(path => !path.split("/").some(part => part === "." || part === ".."))).optional(),
+    maxStateBytes: z.number().int().positive().optional(),
+    maxIndicator: z.number().min(0).lt(0.5).optional(),
+    minChoice: z.number().gt(0.5).max(1).optional(),
+    vetoThreshold: z.number().gt(0.5).max(1).optional(),
+  }).optional(),
   requestPolicy: llmRequestPolicySchema.optional(),
   enabled: z.boolean().optional(),
   debug: z.boolean().optional(),

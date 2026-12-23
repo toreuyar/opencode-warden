@@ -95,13 +95,13 @@ export function parseUniqueJsonObject(raw: string): Record<string, unknown> | nu
     if (!value || typeof value !== "object" || Array.isArray(value)) return null
     // JSON.parse already validated the syntax. Consume complete strings so
     // quoted text and escaped key spellings cannot obscure property names.
-    let depth = 0
-    const keys = new Set<string>()
+    const stack: Set<string>[] = []
     for (const token of raw.matchAll(/"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g)) {
       const text = token[0]
-      if (text === "{" || text === "[") depth++
-      else if (text === "}" || text === "]") depth--
-      else if (depth === 1 && /^\s*:/.test(raw.slice(token.index + text.length))) {
+      if (text === "{" || text === "[") stack.push(new Set())
+      else if (text === "}" || text === "]") stack.pop()
+      else if (/^\s*:/.test(raw.slice(token.index + text.length))) {
+        const keys = stack.at(-1)!
         const key: string = JSON.parse(text)
         if (keys.has(key)) return null
         keys.add(key)

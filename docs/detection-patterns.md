@@ -6,6 +6,12 @@ Warden ships with **66 defined built-in detection patterns**, of which **65 are 
 
 You can disable individual patterns by ID using `disabledPatterns`, disable entire categories using `categories`, or add your own patterns using `customPatterns`. See [Configuration](configuration.md) for details.
 
+The experimental [System One questionnaire](system-one-plan.md#2-sensitive-information-in-output)
+is separate from these pattern counts. If `llm.systemOne.outputVeto` is
+enabled, its 17 binary indicators apply after regex redaction, including
+personal information even when the corresponding regex category is off.
+An output-type label by itself cannot authorize release.
+
 ## API Keys (20 patterns)
 
 | Pattern | Description |

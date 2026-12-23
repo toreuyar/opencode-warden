@@ -6,6 +6,26 @@ versions before 2.0.0 are available in the git history and release tags.
 
 ## [Unreleased]
 
+### Experimental
+
+- Add opt-in `llm.systemOne` for TypeSafe-compatible decision endpoints.
+  Existing configurations keep `systemTwo`. `consensus` adds a veto before
+  independent reasoning. `cascade` and `systemOne` restrict automatic approval
+  to narrowly configured native reads. Optional output screening can withhold
+  a result; release still requires the independent sanitizer. Required provider
+  failures block or withhold even in warning mode.
+- Publish the [57 questions](src/llm/system-one-v1.json), [consensus example](opencode-warden.system-one.example.json),
+  [CLM study](docs/system-one-benchmark.md), harness and 217 retained records.
+  High-probability errors and missed signals make standalone decision models
+  unsuitable as a recommended security configuration. Read the
+  [privacy and context limits](docs/configuration.md#system-one-experimental)
+  before enabling another provider.
+
+### Performance
+
+- Assemble resolved redactions in one pass over the original input slices.
+  Add a [bounded Linux scanner benchmark](scripts/SCANNER_BENCH.md).
+
 ### Fixed
 
 - Prevent Kubernetes secret scanning from freezing OpenCode on ordinary YAML

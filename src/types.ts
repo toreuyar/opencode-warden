@@ -277,6 +277,30 @@ export interface LlmProviderConfig extends LlmEndpointConfig {
   cooldown: number
 }
 
+export interface SystemOneConfig {
+  strategy: "systemTwo" | "consensus" | "cascade" | "systemOne"
+  outputVeto: boolean
+  providers: LlmProviderConfig[]
+  maxStateBytes: number
+  earlyReadPaths: string[]
+  maxIndicator: number
+  minChoice: number
+  vetoThreshold: number
+}
+
+export type DecisionQuestion =
+  | { type: "noul"; instructions: string }
+  | { type: "choice"; instructions: string; criteria: Record<string, string> }
+
+export interface DecisionRequest {
+  state: string
+  questions: Record<string, DecisionQuestion>
+}
+
+export type DecisionAnswer =
+  | { type: "noul"; noul: number }
+  | { type: "choice"; choice: string; confidence: number; probabilities: Record<string, number> }
+
 export interface LlmRequestPolicy {
   /** Entire evaluation budget across queueing, attempts and fallback. */
   totalTimeoutMs?: number
@@ -386,6 +410,7 @@ export interface SecurityGuardConfig {
   env: EnvSanitizerConfig
   indirectExecution: IndirectExecutionConfig
   llm: {
+    systemOne: SystemOneConfig
     enabled: boolean
     debug: boolean
     retryCount: number

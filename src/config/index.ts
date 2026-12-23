@@ -343,6 +343,17 @@ function flatFieldsToProvider(obj: Record<string, unknown>): Record<string, unkn
 function resolveLlmInheritance(userConfig: SecurityGuardUserConfig): void {
   if (!userConfig.llm) return
   const llm = userConfig.llm as Record<string, unknown>
+  // Decision endpoints never inherit chat URLs, credentials or model names.
+  const decision = userConfig.llm.systemOne
+  if (decision?.providers) {
+    llm.systemOne = { ...decision, providers: normalizeProviders(decision.providers.map(provider => ({
+      ...provider,
+      baseUrl: provider.baseUrl.replace(/\/+$/, ""),
+      timeout: provider.timeout ?? 60000,
+      completionsPath: provider.completionsPath ?? "/systemone",
+      requestPolicy: provider.requestPolicy ?? llm.requestPolicy,
+    }))) }
+  }
 
   // ─── Determine shared provider chain ───
   let sharedProviders = llm.providers as unknown[] | undefined
@@ -518,6 +529,25 @@ export function loadConfig(
     } else if (inlineSource.config) {
       resolveLlmInheritance(inlineSource.config)
       config = deepMerge(config, inlineSource.config) as SecurityGuardConfig
+    }
+  }
+
+  const decision = config.llm.systemOne
+  if (config.llm.enabled && (decision.strategy !== "systemTwo" || decision.outputVeto)) {
+    const { safetyEvaluator, outputSanitizer } = config.llm
+    const invalid = !decision.providers.length ||
+      (decision.strategy !== "systemTwo" && !safetyEvaluator.enabled) ||
+      (decision.strategy === "systemOne" && safetyEvaluator.complexityPrecheck.enabled) ||
+      (decision.strategy === "systemOne" && !decision.earlyReadPaths.length) ||
+      (decision.strategy !== "systemTwo" && decision.strategy !== "systemOne" && !safetyEvaluator.providers.length) ||
+      (decision.outputVeto && (!outputSanitizer.enabled || !outputSanitizer.providers.length ||
+        outputSanitizer.actionMode === "pass" || !config.redactionEnabled))
+    if (invalid) {
+      const failure = invalidConfigFailure(projectConfigExists ? "project" : globalConfigExists ? "global" : "inline",
+        "Incompatible System One strategy, components or providers", [])
+      failures.push(failure)
+      warnings.push(failureWarning(failure))
+      config = createFailClosedConfig()
     }
   }
 

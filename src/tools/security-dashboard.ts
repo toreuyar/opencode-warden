@@ -78,7 +78,10 @@ export function createSecurityDashboardTool(deps: DashboardDeps) {
 
       if (config.llm.enabled) {
         lines.push("--- Process-wide LLM Queues ---")
-        for (const component of ["safetyEvaluator", "outputSanitizer", "outputTriage", "outputTextTriage"] as const) {
+        for (const component of ["safetyEvaluator", "outputSanitizer", "outputTriage", "outputTextTriage", "systemOne"] as const) {
+          if (component === "systemOne" && config.llm.systemOne.strategy === "systemTwo" && !config.llm.systemOne.outputVeto) continue
+          if ((component === "outputTriage" || component === "outputTextTriage") &&
+            (config.llm.systemOne.outputVeto || !config.llm[component].enabled)) continue
           for (const [index, provider] of config.llm[component].providers.entries()) {
             const id = providerQueueID(provider)
             if (id) lines.push(`  ${component} provider #${index + 1}: queue ${id}`)

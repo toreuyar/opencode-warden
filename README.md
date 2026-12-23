@@ -34,6 +34,11 @@ evaluation blocks the operation; it never silently bypasses the guard.
 
 ## Quick Start
 
+**Release status:** The installation examples pin Warden 2.2.0. The
+[unreleased changes](CHANGELOG.md#unreleased), including System One, require
+a build from this branch until a new version is published. Warden 2.2.0
+does not enforce `llm.systemOne` settings.
+
 **1. Install the plugin.** For OpenCode 2.0.18+, add Warden to
 `~/.config/opencode/opencode.json` (global) or `./opencode.json` (one project):
 
@@ -82,6 +87,10 @@ lockdown; correcting the file restores protection automatically. See
 
 Use the [configuration reference](docs/configuration.md) for provider credentials,
 rules, and overrides, or start from [the complete example](opencode-warden.example.json).
+
+The complete example includes an **inactive** CLM endpoint. For an isolated
+trial with both providers enabled, see the [consensus example](opencode-warden.system-one.example.json)
+and [setup and verification steps](docs/use-cases.md#9-system-one-consensus-trial).
 
 **Unreleased source feature — pinned executables:** `indirectExecution.trustedBinaries`
 accepts an exact executable path and a SHA-256 digest instead of trusting an
@@ -135,7 +144,7 @@ for cancellation behavior, live limit updates, recovery pauses, and dashboard me
 - **Configurable redaction scope** — disable write-time redaction (`redactOnWrite`), or kill all redaction globally (`redactionEnabled`), without losing file blocking or safety evaluation
 - **Environment variable sanitization** — strips secrets from the shell environment before they reach tool calls
 - **Session deny rules (defense in depth)** — literal blocked tools and literal absolute blocklist/write-protected paths are also translated into session-scoped deny rules where OpenCode can express them exactly. Warden's primary hooks remain authoritative; configured glob/relative paths and shell path policy are intentionally not translated
-- **SSH-only mode** — monitor only remote commands (ssh, scp, sftp, rsync, rclone) while bypassing all local operations
+- **SSH-only mode** — limit per-tool checks to recognized remote commands; the global shell backstop and outbound protections still apply
 - **7 built-in tools** — dashboard, reports, audit queries, dry-run evaluation, config view, and rule management. Plugin tools use OpenCode's Code Mode by default, so the agent invokes them through `execute` (for example `tools.security_help`), not the native provider tool list
 - **Three-layer rule architecture** — builtin, user-managed, and AI-managed detection rules
 - **Customizable prompts** — override safety, file-execution, sanitizer, and triage prompts via config using `{{variableName}}` templates. The shell complexity precheck uses a fixed prompt.
@@ -149,7 +158,8 @@ for cancellation behavior, live limit updates, recovery pauses, and dashboard me
 - [**How It Works**](docs/how-it-works.md) — Hook pipeline, detection engine, LLM integration, customizing prompts, action modes, and permission system integration
 - [**Built-in Tools**](docs/tools.md) — All 7 tools documented: `security_help`, `security_dashboard`, `security_report`, `security_audit`, `security_evaluate`, `security_config`, `security_rules`
 - [**Detection Patterns**](docs/detection-patterns.md) — Full pattern tables for all categories: API keys, credentials, private keys, Docker, Kubernetes, cloud providers, and PII
-- [**Use Cases**](docs/use-cases.md) — 8 example configurations covering solo dev, team projects, CI/CD, SSH-only mode, enterprise, and more
+- [**Use Cases**](docs/use-cases.md) — 9 example configurations, including a local two-provider trial
+- [**System One**](docs/system-one-plan.md) — questionnaire design, [runtime questions](src/llm/system-one-v1.json), [research and limitations](docs/system-one-benchmark.md), and [recorded results](scripts/system-one-results.jsonl)
 - [**Audit Logging & Environment Sanitization**](docs/audit-logging.md) — Log format, rotation, querying, and environment variable sanitization
 - [**Changelog**](CHANGELOG.md) — Release notes and upgrade summaries
 
@@ -218,7 +228,7 @@ rather than this 2.2.0 documentation.
 If you prefer to run from source (for development or customization):
 
 ```bash
-# Warden 2.2.0 for OpenCode 2.x
+# Current development branch for OpenCode 2.x (includes unreleased work)
 git clone https://github.com/toreuyar/opencode-warden.git
 cd opencode-warden
 bun install
@@ -255,9 +265,8 @@ Then register the plugin by adding its **absolute path** to `opencode.json`:
 }
 ```
 
-Re-run `bun run build` and re-copy the files after source changes. The root
-`index.js` is what the local-directory resolver loads; `dist/index.js` alone is
-not enough.
+Re-run `bun run build` after source changes. On hosts using the historical
+resolver, re-copy the root entry files as well.
 
 > **Historical local-path guidance:** use an absolute path (e.g., `/home/user/opencode-warden` on Linux, `/Users/user/opencode-warden` on macOS) for the older resolver described above. Wrong or non-existent paths were reported to hang startup.
 >
@@ -314,6 +323,27 @@ certification of every behavior, and do not scrub at-rest input. Live rendered
 TUI toasts and the 2.0.29+/2.1.4 binaries remain untested; the
 structured-output content path passed at runtime, while the content-less
 fallback branch is unit-test only.
+
+### Experimental decision models (System One)
+
+**Keep the existing reasoning evaluator (`systemTwo`) for security decisions.**
+Warden can now send a fixed questionnaire to a TypeSafe-compatible System One
+endpoint such as self-hosted CLM. This feature is off by default. If you want
+to evaluate it alongside your existing model, start with `consensus` in an
+isolated project. Expect additional latency and false blocks.
+
+On our `clm-latest` deployment the best action question got **12 of 22**
+examples right, then **5 of 10** additional examples. It classified a status
+check as a service change with **97.3% probability**. A faster question format
+missed two of six positive tool indicators and one of five visible values.
+These small tests don't establish a safe approval threshold or predict results
+for other models. We don't recommend standalone decision models or relying
+on classifier confidence to skip review. A classifier can never release output
+on its own.
+
+See [configuration and limits](docs/configuration.md#system-one-experimental),
+the [frozen questions](src/llm/system-one-v1.json), and the
+[benchmark, failures and reproduction steps](docs/system-one-benchmark.md).
 
 ### Configuration precedence and failure behavior
 

@@ -523,6 +523,9 @@ export function createInputSanitizer(deps: InputSanitizerDeps) {
         // Build content with truncation notice
         let contentForEval = fileData.content
         if (fileData.truncated) {
+          if (config.llm.systemOne.strategy !== "systemTwo") {
+            throw new Error("Warden: File execution blocked because System One requires complete file content.")
+          }
           contentForEval += `\n\n[TRUNCATED: File exceeded ${indirectConfig.maxContentSize} bytes. Only the first ${indirectConfig.maxContentSize} bytes are shown.]`
         }
 

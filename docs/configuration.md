@@ -2,6 +2,115 @@
 
 [← Back to README](../README.md)
 
+## System One (experimental)
+
+Available in the unreleased source build. Warden 2.2.0 does not implement
+this section. See the [complete two-provider file](../opencode-warden.system-one.example.json)
+and [verification procedure](use-cases.md#9-system-one-consensus-trial).
+Use Warden's `opencode-warden.json` for these options. OpenCode's own
+`opencode.json` registers the plugin.
+
+**Recommendation: leave `llm.systemOne.strategy` at `systemTwo` and
+`outputVeto` off.** The [CLM results](system-one-benchmark.md) include missed
+secrets, missed service changes and confidently wrong classifications. There
+is no validated automatic approval threshold. Different providers, checkpoints
+and input formats need their own evaluation.
+
+For an isolated trial, merge this fragment into an **existing working LLM
+configuration** with `llm.enabled: true` and a safety reasoning provider.
+Use the address reachable from the OpenCode process. This example assumes
+llama-swap listens on the same machine.
+
+```json
+{
+  "llm": {
+    "systemOne": {
+      "strategy": "consensus",
+      "providers": [{
+        "name": "local-clm",
+        "baseUrl": "http://127.0.0.1:9292/v1",
+        "model": "clm-latest",
+        "timeout": 120000,
+        "requestPolicy": { "concurrency": 1 }
+      }]
+    }
+  }
+}
+```
+
+**Privacy:** Each decision provider, including fallbacks, can receive tool
+arguments, decoded evidence, associated user text, file contents, and, for
+output screening, output and context that may still contain secrets. Use
+only trusted endpoints, HTTPS for remote connections, and review project
+overrides. Warden omits decision payloads and responses from its chat logs.
+The provider may log them. The regular evaluator's own logging settings apply
+independently.
+
+### Safety strategies
+
+These apply to calls already eligible for safety evaluation. Existing tool
+selection, configured exclusions, deterministic command bypasses, path rules,
+mandatory review, and host permissions remain in effect. An enabled, required
+layer that fails blocks even in `warn` mode. Invalid combinations lock down
+the configuration. Explicit `llm.enabled: false` leaves LLM processing off.
+
+| `strategy` | Behavior |
+| --- | --- |
+| `systemTwo` (default) | Existing evaluator only. |
+| `consensus` | A System One veto blocks immediately. Otherwise run the existing evaluator independently. Either model's block is binding, including in `warn` mode. Existing warning and review rules still apply. |
+| `cascade` | Only the exact read case below may skip reasoning. Other valid results, including high risk or uncertainty, require independent reasoning. An empty path list makes every valid call go to reasoning. |
+| `systemOne` | Experimental standalone safety. Only the exact read case can pass. All other evaluated operations are denied, including evaluated shell calls, dry runs without intent and indirect execution. Requires a nonempty path list and the reasoning complexity precheck off. Output sanitization still needs its own provider when enabled. |
+
+**Consensus veto:** Any S01–S34 probability at or above `vetoThreshold`,
+or conflicting operation or scope labels (S35/S36 or S37/S38) where both
+meet `minChoice`. A valid result below the veto criteria only permits the
+independent reasoning step. System Two receives its normal input and history,
+without classifier judgments or escalation hints.
+
+**Exact read:** Only the native `read` tool with just a `path` argument
+matching an entry in `earlyReadPaths` can qualify. The associated user
+message must be exactly `read /absolute/path` for that same path, without
+attachments. No static findings, decoded payloads or command annotations
+may be present. All 34 indicators must be at or below `maxIndicator`.
+S35/S36 must both say `read`, S37/S38 `single`, and S39 `development`,
+each meeting `minChoice`. A model label cannot verify an environment.
+Only list operator-verified, non-sensitive development files under trusted
+directories. Matching is literal; it does not establish filesystem identity
+or prevent symlink changes. Neither the message nor this list grants host
+permission. This experimental path has no demonstrated safety or speed benefit.
+
+### Output and provider settings
+
+`outputVeto: true` replaces command and text triage for the configured
+sanitizer tools. It also disables command output bypasses and
+`skipWhenRegexClean` for those calls. Existing exclusions, path exemptions
+and size limits still apply. The decision provider sees the actual text
+after deterministic redaction. Any O01–O17 score at or above `vetoThreshold`
+withholds the result, including personal information indicators regardless
+of regex category settings. O18 is descriptive. Every other valid response
+requires the independent generative sanitizer and its finding checks.
+Screening or sanitization failure withholds output. Requires redaction and
+a configured, enabled sanitizer outside `pass` mode.
+
+| `llm.systemOne` key | Default | Meaning |
+| --- | --- | --- |
+| `providers` | `[]` | Ordered decision-only chain, required when active. Each entry needs `baseUrl` and `model`. `completionsPath` defaults to `/systemone`, timeout to 60,000 ms. Supports `apiKey`, `headers`, `cooldown`, and `requestPolicy`. No inherited chat URL, key or model. |
+| `outputVeto` | `false` | Additional independent output screening. |
+| `earlyReadPaths` | `[]` | Exact absolute paths using letters, digits, `_`, `.`, `-` and `/`; no globs or traversal. |
+| `maxStateBytes` | `1500` | Positive byte limit for the complete serialized state. Oversize inputs block or withhold before sending. |
+| `maxIndicator` | `0.05` | Inclusive early-read ceiling, from 0 to below 0.5. |
+| `minChoice` | `0.95` | Inclusive floor for **both** selected probability and reported confidence, above 0.5 through 1. |
+| `vetoThreshold` | `0.95` | Inclusive binary veto floor, above 0.5 through 1. |
+
+These are experimental policy settings, **not calibrated probabilities**.
+Global and project files use the normal merge rules below. Changing the
+strategy never substitutes another layer for an exhausted provider chain.
+The provider must accept `POST /v1/systemone`, echo the requested model,
+and return complete Noul and Choice answers. Verify the endpoint's context
+budget including question instructions before enabling it. Warden rejects
+reported truncation; a byte limit cannot detect a server silently truncating
+tokens. Use endpoints that reject oversized inputs.
+
 ## Configuration Hierarchy
 
 Warden loads configuration from three layers, each deep-merging into the previous:
@@ -201,7 +310,7 @@ Policies are written in V2 names, with legacy aliases accepted in both config an
 | `writeProtectedPaths` | `string[]` | `["**/var/log/**"]` | Glob patterns of files that may be **read but not written** (logs, state files). Closes the anti-forensics hole (log truncation) deterministically. Write attempts via `write`/`edit` tools and shell redirections (`>`, `>>`, `tee`, `truncate`, `dd of=`) are blocked. |
 | `excludedTools` | `string[]` | `[]` | Tools to skip Warden's per-tool input/output processing (no input scanning, file blocking, output redaction, or safety evaluation). This does **not** hide the tool; use `blockedTools` for that. Global outbound scanning (`session.context`, `session.generate`, `session.title`, `session.compaction`) still applies to all messages, including results and historical inputs from excluded tools. V2 has no obsolete `list` tool. |
 | `blockedTools` | `string[]` | `[]` | Tools to block entirely. Enforced by the input sanitizer, permission handler, and tool surface (per-request and transform). Alias-aware: `shell`↔`bash`, `subagent`↔`task`. |
-| `sshOnlyMode` | `boolean` | `false` | Only monitor remote commands (ssh, scp, sftp, rsync, rclone) — bypass all local operations |
+| `sshOnlyMode` | `boolean` | `false` | Limit per-tool checks to recognized remote commands and skip environment sanitization. Global shell path and outbound checks remain active. |
 | `notifications` | `boolean` | `true` | Send sanitized alerts through the TUI/RPC companion. Events carry only a closed kind and bounded metadata (no paths, args, output, or explanations). Delivery is UX-only and never affects enforcement; if the RPC/TUI is unavailable, alerts are absent. |
 | `redactionEnabled` | `boolean` | `true` | **Master kill switch** for in-place secret redaction. When `false`, Warden skips deepScan on tool inputs, regex+LLM redaction on tool outputs, and outbound scanning (`session.context`, `session.generate`, `session.title`, `session.compaction`) for **all** tools (the policy system part is still appended where applicable). File blocking, write-protection, LLM safety evaluation, env-var stripping, and audit logging remain enabled. Overrides `redactOnWrite` and `redactionExemptPaths` (both become no-ops). |
 | `redactOnWrite` | `boolean` | `true` | When `false`, secret redaction is skipped for `write`/`edit`/`patch` tool inputs only. The file content is written as-is, and those already-recorded tool-call inputs are also exempt from outbound input redaction on `session.context`, `session.generate`, `session.title`, and `session.compaction`, so the original secret is forwarded to the provider. Useful for projects that embed real API keys in source code and accept the trade-off. Ignored when `redactionEnabled: false`. |
@@ -297,12 +406,18 @@ replace both the binary and its configured hash can defeat this pin.
 
 ### `llm` — LLM Integration
 
+These fields configure the chat providers. [System One](#system-one-experimental)
+uses a separate provider chain. Its providers inherit `llm.requestPolicy` from
+the same configuration layer unless they specify their own policy. Queue
+identity includes the path: `/v1/systemone` and `/v1/chat/completions` have
+separate concurrency limits even on the same server or GPU.
+
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `llm.enabled` | `boolean` | `false` | Master switch for all LLM features. When `false`, LLM components are absent by design; deterministic-only mode runs without outage blocking. |
 | `llm.debug` | `boolean` | `true` | Verbose LLM debug logging |
-| `llm.baseUrl` | `string` | `""` | LLM API base URL (OpenAI-compatible) — must be configured when LLM is enabled |
-| `llm.model` | `string` | `""` | Model identifier — must be configured when LLM is enabled |
+| `llm.baseUrl` | `string` | `""` | OpenAI-compatible chat API base URL, here or on each chat provider |
+| `llm.model` | `string` | `""` | Chat model identifier, here or on each chat provider |
 | `llm.apiKey` | `string` | `""` | API key for authentication |
 | `llm.timeout` | `number` | `0` (unresolved sentinel) | Inference timeout in milliseconds; configure a positive value when enabling the LLM. `0` is not an unlimited timeout. The remaining overall evaluation budget also caps each request. |
 | `llm.contextAccumulation` | `boolean` | `false` | Retain conversation history across evaluations |
@@ -313,7 +428,8 @@ replace both the binary and its configured hash can defeat this pin.
 | `llm.headers` | `Record<string, string>` | `{}` | Custom HTTP headers (e.g., for Azure OpenAI) |
 | `llm.healthCheckPath` | `string` | `""` | Endpoint for health checks (set explicitly, e.g. `/models`) |
 | `llm.completionsPath` | `string` | `""` | Chat completions endpoint path (set explicitly, e.g. `/chat/completions`) |
-| `llm.providers` | `Provider[]` | `[]` | Shared provider chain inherited by components without their own providers. Each provider has `name`, `cooldown`, endpoint fields, and `maxTokens` (default generation cap `32768`). |
+| `llm.providers` | `Provider[]` | `[]` | Shared chat chain for components without their own chat providers. Each provider has `name`, `cooldown`, endpoint fields, and `maxTokens` (default generation cap `32768`). |
+| `llm.systemOne` | `object` | [Inactive defaults](#system-one-experimental) | Experimental decision providers, strategy, thresholds and optional output veto |
 
 **Fail-closed behavior:** With `llm.enabled: true`, an unavailable, misconfigured, timed-out, or garbage evaluator/sanitizer blocks the operation **regardless of `actionMode`** (`warn` and `permission` do not allow an outage through). A genuine model risk verdict may still follow `warn`; an evaluator failure may not. An enabled-but-null component for a tool in its configured list also blocks. Explicit `llm.enabled: false` (or an explicitly disabled component) is deterministic-only and does not block because of LLM absence.
 
@@ -736,6 +852,24 @@ This example shows the commonly used options with explanatory comments. In pract
     "healthCheckPath": "/models",
     "completionsPath": "/chat/completions",
 
+    // Optional decision endpoint. Switch to "consensus" only after checking
+    // both servers, the privacy implications and the evidence size limit.
+    "systemOne": {
+      "strategy": "systemTwo",
+      "outputVeto": false,
+      "providers": [{
+        "baseUrl": "http://127.0.0.1:9292/v1",
+        "model": "clm-latest",
+        "completionsPath": "/systemone",
+        "timeout": 120000
+      }],
+      "earlyReadPaths": [],
+      "maxStateBytes": 1500,
+      "maxIndicator": 0.05,
+      "minChoice": 0.95,
+      "vetoThreshold": 0.95
+    },
+
     // Output Sanitization (LLM second-pass after regex)
     "outputSanitizer": {
       "enabled": true,
@@ -831,10 +965,10 @@ By default, entries in `redactionExemptPaths` apply only to **local** filesystem
 ```json
 {
   "redactionExemptPaths": [
-    "src/config.ts",                                   // local only
-    "**/fixtures/*.json",                              // local only
-    "host:web-*:/etc/myapp/**",                        // any host matching web-*
-    "host:prod-01.example.com:/var/secrets.conf"       // one specific host
+    "src/config.ts",
+    "**/fixtures/*.json",
+    "host:web-*:/etc/myapp/**",
+    "host:prod-01.example.com:/var/secrets.conf"
   ]
 }
 ```
@@ -899,6 +1033,8 @@ That's it. All defaults apply — 65 active patterns, file blocking enabled, aud
     "enabled": true,
     "baseUrl": "http://localhost:11434/v1",
     "model": "your-model-name",
+    "healthCheckPath": "/models",
+    "completionsPath": "/chat/completions",
     "timeout": 60000
   }
 }
@@ -913,7 +1049,10 @@ With the LLM enabled, an unavailable evaluator/sanitizer blocks LLM-evaluated op
   "llm": {
     "enabled": true,
     "baseUrl": "http://localhost:11434/v1",
-    "model": "llama3"
+    "model": "llama3",
+    "timeout": 60000,
+    "healthCheckPath": "/models",
+    "completionsPath": "/chat/completions"
   }
 }
 ```
@@ -926,6 +1065,7 @@ With the LLM enabled, an unavailable evaluator/sanitizer blocks LLM-evaluated op
     "enabled": true,
     "baseUrl": "https://your-resource.openai.azure.com/openai/deployments/gpt-4",
     "model": "gpt-4",
+    "timeout": 60000,
     "headers": {
       "api-key": "your-azure-api-key"
     },
@@ -934,14 +1074,18 @@ With the LLM enabled, an unavailable evaluator/sanitizer blocks LLM-evaluated op
 }
 ```
 
-**User-prompted permission mode**:
+**Permission mode with one-time Warden review** (source build, OpenCode 2.3.2):
 
 ```json
 {
+  "interactive": true,
   "llm": {
     "enabled": true,
     "baseUrl": "http://localhost:11434/v1",
     "model": "your-model",
+    "timeout": 60000,
+    "healthCheckPath": "/models",
+    "completionsPath": "/chat/completions",
     "safetyEvaluator": {
       "actionMode": "permission"
     }
@@ -1010,7 +1154,10 @@ Skips input deepScan, output regex+LLM redaction, and outbound scanning on conte
   "llm": {
     "enabled": true,
     "baseUrl": "http://localhost:11434/v1",
-    "model": "your-model"
+    "model": "your-model",
+    "timeout": 60000,
+    "healthCheckPath": "/models",
+    "completionsPath": "/chat/completions"
   }
 }
 ```

@@ -3,6 +3,19 @@ import { DEFAULT_CONFIG } from "../src/config/defaults.js"
 import { securityGuardConfigSchema } from "../src/config/schema.js"
 
 describe("Configuration", () => {
+  test("System One is opt-in with bounded thresholds and explicit providers", () => {
+    expect(DEFAULT_CONFIG.llm.systemOne).toMatchObject({
+      strategy: "systemTwo", providers: [], earlyReadPaths: [], outputVeto: false,
+      maxStateBytes: 1500, minChoice: 0.95, maxIndicator: 0.05, vetoThreshold: 0.95,
+    })
+    const parse = (systemOne: unknown) => securityGuardConfigSchema.safeParse({ llm: { systemOne } }).success
+    expect(parse({ strategy: "cascade", earlyReadPaths: ["/dev-project/README.md"], minChoice: 1 })).toBe(true)
+    for (const invalid of [
+      { strategy: "auto" }, { providers: [{ model: "test" }] }, { maxIndicator: 0.6 },
+      { earlyReadPaths: ["/folder/../file"] }, { earlyReadPaths: ["**"] }, { maxStateBytes: 0 },
+      { minChoice: 0 }, { vetoThreshold: 1.1 }, { outputVeto: "true" }, { approvalThreshold: 1 },
+    ]) expect(parse(invalid)).toBe(false)
+  })
   test("interactive defaults off and accepts only boolean overrides", () => {
     expect(DEFAULT_CONFIG.interactive).toBe(false)
     expect(securityGuardConfigSchema.parse({ interactive: false }).interactive).toBe(false)

@@ -2,7 +2,10 @@
 
 Standalone CLI tool that tests LLM models against Warden's safety evaluation suite.
 
-Runs the **exact same evaluation pipeline** Warden uses in production — same system prompt, same user prompt construction, same JSON response parsing, same risk-dimension normalization, same threshold logic — but with a **completely independent LLM provider configuration**. No OpenCode or Warden plugin required.
+This harness tests System Two reasoning using Warden's prompts, response
+parsing, risk dimensions and thresholds with its own provider configuration.
+It does not exercise host permissions, System One routing or output screening.
+For decision models, use the [CLM study and reproduction instructions](../docs/system-one-benchmark.md#reproduction).
 
 ---
 

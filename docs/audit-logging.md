@@ -4,6 +4,21 @@
 
 ## Audit Logging
 
+### System One screening (unreleased)
+
+The normal tool audit records the enforcement outcome. A valid System One
+output veto uses the block reason `System One output veto`. An incomplete or
+failed assessment follows the failure path instead. A safety policy denial
+can appear as `Warden: Required safety policy did not pass`; this is a policy
+result, not a calibrated model severity. Audit records do not provide the
+full questionnaire, probability distributions or a per-provider transcript.
+
+Decision requests are non-streaming. Warden suppresses recording their
+payloads and answers in the chat log. Provider-side logs, normal tool
+diagnostics and independent chat evaluations can still contain sensitive
+content. Restrict access to logs and review every
+[configured endpoint and fallback](configuration.md#system-one-experimental).
+
 ### Provider scheduling diagnostics (2.2.0)
 
 With diagnostic logging enabled, scheduling records correlate generated

@@ -1,5 +1,6 @@
 import type { LlmSanitizeResult, LlmSanitizeFinding, SecurityGuardConfig } from "../types.js"
 import { ConversationContext } from "./context.js"
+import { OutputVeto, SystemOne } from "./system-one.js"
 import { ProviderOverloadError } from "./request-queue.js"
 import { LlmRequestError } from "./request-context.js"
 import {
@@ -11,6 +12,7 @@ import { tryParseJsonObject } from "../utils/json-repair.js"
 import { isToolInList } from "../utils/tool-compat.js"
 
 export class LlmSanitizer {
+  private decisions: SystemOne
   private context: ConversationContext
   private endpointConfig: SecurityGuardConfig["llm"]["outputSanitizer"]
   private llmEnabled: boolean
@@ -22,7 +24,9 @@ export class LlmSanitizer {
     config: SecurityGuardConfig["llm"],
     providerChain: ProviderChain,
     debugLog?: (msg: string) => void,
+    decisionChain?: ProviderChain,
   ) {
+    this.decisions = new SystemOne(config.systemOne, decisionChain)
     this.endpointConfig = config.outputSanitizer
     this.llmEnabled = config.enabled
     this.retryCount = config.outputSanitizer.retryCount ?? config.retryCount
@@ -100,6 +104,7 @@ export class LlmSanitizer {
     // Step 1: Network call via provider chain (handles fallback/retry internally)
     let response = ""
     try {
+      await this.decisions.output(toolName, rawOutput, context)
       const result = await this.providerChain.callValidated(
         exchange.messages,
         (rawResponse) => {
@@ -116,7 +121,7 @@ export class LlmSanitizer {
 
       return result
     } catch (err) {
-      if (err instanceof ProviderOverloadError || err instanceof LlmRequestError) throw err
+      if (err instanceof OutputVeto || err instanceof ProviderOverloadError || err instanceof LlmRequestError) throw err
       const errMsg = err instanceof Error ? err.message : String(err)
       const isTimeout = errMsg.includes("timed out") || errMsg.includes("aborted") || errMsg.includes("AbortError")
       log?.(

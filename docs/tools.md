@@ -27,7 +27,7 @@ it filters the effective registry.
 
 Parametric tool discovery — lists available Warden tools and their arguments.
 
-Useful when the AI needs to know what security tools are available and how to call them. Returns a structured list of all tools with their argument schemas and descriptions.
+Pass `topic` for help on a particular tool, or omit it for a short list.
 
 ## `security_dashboard`
 
@@ -42,10 +42,13 @@ Displays a real-time security overview of the current session.
 - Detection breakdown by category
 - Blocked file access attempts
 - Last 10 security events
-- LLM connectivity status
+- Sanitizer provider availability and cooldown status. This is not a live
+  connectivity check for the decision provider.
 - Process-wide provider queues: component/provider-index mappings, active and
   waiting counts, limits, oldest wait, recovery pause, queue-full and timeout
   counters, and pending retry attempts (when the LLM is enabled)
+- `systemOne provider #…` queue mappings when decision screening is active.
+  Queue presence alone does not indicate a successful evaluation.
 
 **Brief mode shows:**
 - A compact summary: total calls, detections, blocks, and LLM status
@@ -98,28 +101,32 @@ The dry run uses the same provider queues, retry policy, and evaluation deadline
 as other LLM work. Its custom-tool execution context supplies a real cancellation
 signal; cancelling stops queued/backoff/HTTP work without retry.
 
+The [configured strategy](configuration.md#safety-strategies) applies to
+eligible dry runs. Dry runs have no associated user message, so S36 and S38
+are omitted. They cannot qualify for an early read approval. `cascade`
+requires reasoning after a valid assessment and `systemOne` denies the
+evaluated call. A dry run cannot grant permission for a later invocation.
+
 ## `security_config`
 
-Read-only view of the active Warden configuration. Secrets and API keys are masked in the output.
-
-**Arguments:**
-- `section`: Optional — show only a specific section (e.g., `"llm"`, `"audit"`, `"env"`, `"blockedFilePaths"`)
-
-Returns the merged effective configuration (global + project layers combined) with sensitive values replaced by `[MASKED]`. Useful for diagnosing why a pattern is or isn't triggering, or verifying which config layer is active.
+Takes no arguments. Returns a read-only summary of the effective configuration,
+including LLM enablement, safety strategy and System One output veto.
+It masks API key fields and omits decision provider details. Chat provider
+URLs and model names may be visible; keep credentials out of URLs.
+Use [the consensus trial](use-cases.md#9-system-one-consensus-trial) to check dispatch.
 
 ## `security_rules`
 
 Manages custom detection patterns at runtime using a three-layer architecture.
 
 **Arguments:**
-- `action`: `"list"`, `"test"`, `"add"`, or `"remove"`
-- `pattern`: Regex pattern string (for `test` / `add`)
+- `action`: `"list"`, `"test"`, `"add"`, `"edit"`, or `"remove"`
+- `pattern`: Regex pattern string (for `test` / `add` / `edit`)
 - `testString`: Sample string to test against (for `test`)
-- `name`: Rule name (for `add`)
-- `category`: Detection category (for `add`, defaults to `"api-keys"`)
-- `id`: Rule ID (for `remove`; auto-generated for `add`)
-- `redactTemplate`: Replacement text (for `add`)
-- `layer`: Rule layer for `list` — `"builtin"`, `"user"`, or `"ai"` (omit for all)
+- `name`: Rule name (for `add` / `edit`)
+- `category`: Detection category (defaults to `"api-keys"` on `add`)
+- `id`: Rule ID (required for `edit` / `remove`)
+- `redactTemplate`: Replacement text (for `add` / `edit`)
 
 ### Three-Layer Rule Architecture
 
@@ -129,11 +136,11 @@ Rules are organized into three layers with different persistence and management 
 |---|---|---|---|
 | `builtin` | Warden itself | Compiled into the plugin | No (read-only) |
 | `user` | You (human) | `.opencode/opencode-warden.json` `customPatterns` | Yes |
-| `ai` | The AI agent | `.opencode/warden/ai-rules.json` | Yes |
+| `ai` | The AI agent | In memory | No |
 
-- **`list`** — show all rules (optionally filtered by layer)
+- **`list`** — show all three layers
 - **`test`** — test a regex pattern against a sample string to verify it works before adding
-- **`add`** — add a new rule; the AI agent's rules go into the `ai` layer, user rules to the `user` layer
-- **`remove`** — remove a rule by ID from the `user` or `ai` layer (builtin rules cannot be removed, only disabled via `disabledPatterns` in config)
+- **`add`**, **`edit`**, **`remove`** — manage only in-memory `ai` rules. Built-in and user-configured rules are read-only through this tool.
 
-Rules added via `add` take effect immediately for the current session and are persisted for future sessions.
+Runtime rules take effect immediately and reset on configuration reload or
+restart. Use `customPatterns` in a Warden configuration file for persistent rules.

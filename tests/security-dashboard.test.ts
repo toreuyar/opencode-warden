@@ -31,9 +31,13 @@ describe("security-dashboard tool", () => {
     const config = structuredClone(DEFAULT_CONFIG)
     config.llm.enabled = true
     config.llm.safetyEvaluator.providers = [provider]
+    config.llm.systemOne.providers = [provider]
     try {
       const tool = createSecurityDashboardTool({ config, sessionStats: new SessionStats("test") })
+      expect(await tool.execute({})).not.toContain("systemOne provider")
+      config.llm.systemOne.strategy = "consensus"
       const output = await tool.execute({})
+      expect(output).toContain("systemOne provider #1: queue")
       expect(output).toContain("safetyEvaluator provider #1: queue")
       expect(output).toContain("active 1/1, waiting 1/2")
       expect(output).toContain("attempt 2")

@@ -5,6 +5,8 @@ import { AuditLogger } from "../src/audit/index.js"
 import { SessionStats } from "../src/audit/session-stats.js"
 import { createInputSanitizer } from "../src/hooks/input-sanitizer.js"
 import { createOutputRedactor } from "../src/hooks/output-redactor.js"
+import { OutputVeto } from "../src/llm/system-one.js"
+import type { LlmSanitizer } from "../src/llm/index.js"
 import { createEnvSanitizer } from "../src/hooks/env-sanitizer.js"
 import { createCompactionContext } from "../src/hooks/compaction-context.js"
 import { createPromptSanitizer } from "../src/hooks/prompt-sanitizer.js"
@@ -1013,6 +1015,30 @@ describe("Input Sanitizer Hook", () => {
 })
 
 describe("Output Redactor Hook", () => {
+  test("output veto screens after regex even on a bypassed or regex-clean command", async () => {
+    const config = structuredClone(DEFAULT_CONFIG)
+    config.llm.enabled = true
+    config.llm.systemOne.outputVeto = true
+    config.llm.outputSanitizer.skipWhenRegexClean = true
+    config.llm.outputSanitizer.bypassedCommands = ["pwd"]
+    const seen: string[] = []
+    const hook = createOutputRedactor({
+      ...createTestDeps(), config, client: mockClient,
+      llmSanitizer: {
+        shouldSanitize: () => true, isAvailable: () => true,
+        async sanitize(_tool: string, text: string) {
+          seen.push(text)
+          throw new OutputVeto()
+        },
+      } as unknown as LlmSanitizer,
+    })
+    for (const text of ["ordinary", "sk-proj-xxxxxxxxxxxxxxxxxxxxxxxxxxxx"]) {
+      const out = { output: text, title: "title", metadata: {} }
+      await hook({ tool: "shell", sessionID: "s", callID: "c", args: { command: "pwd" } }, out)
+      expect(out.output).toContain("withheld by security policy")
+    }
+    expect(seen).toEqual(["ordinary", "[REDACTED]"])
+  })
   test("redacts secrets in output", async () => {
     const deps = createTestDeps()
     const hook = createOutputRedactor({

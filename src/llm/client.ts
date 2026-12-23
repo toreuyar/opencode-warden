@@ -1,4 +1,4 @@
-import type { LlmMessage } from "../types.js"
+import type { DecisionRequest, LlmMessage } from "../types.js"
 import type { LlmChatLogger } from "../audit/llm-chat-logger.js"
 import { checkRequest, LlmInferenceTimeoutError } from "./request-context.js"
 
@@ -60,6 +60,7 @@ export function buildLlmHeaders(
 }
 
 export interface CallLlmOptions {
+  systemOne?: DecisionRequest
   signal?: AbortSignal
   requestID?: string
   attemptID?: string
@@ -90,6 +91,7 @@ export interface CallLlmOptions {
  * as the non-streaming path.
  */
 export async function callLlm(options: CallLlmOptions): Promise<string> {
+  if (options.systemOne) return callLlmNonStreaming({ ...options, debugLog: undefined })
   if (options.chatLogger || options.stream) {
     return callLlmStreaming(options)
   }
@@ -122,7 +124,8 @@ async function callLlmNonStreaming(options: CallLlmOptions): Promise<string> {
     const req = new Request(url, {
       method: "POST",
       headers: options.headers,
-      body: JSON.stringify(requestBody),
+      body: JSON.stringify(options.systemOne ? { ...options.systemOne, model: options.model } : requestBody),
+      redirect: options.systemOne ? "error" : "follow",
       signal: controller.signal,
     })
     // Disable Bun's built-in fetch timeout — we manage our own via AbortController
@@ -138,6 +141,7 @@ async function callLlmNonStreaming(options: CallLlmOptions): Promise<string> {
       throw new LlmApiError(resp.status, `LLM API error: ${resp.status} ${resp.statusText}`, parseRetryAfter(resp.headers.get("retry-after")))
     }
 
+    if (options.systemOne) return await resp.text()
     const data = (await resp.json()) as {
       choices: Array<{ message: { content: string }; finish_reason?: string }>
     }

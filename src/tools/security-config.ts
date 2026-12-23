@@ -20,6 +20,8 @@ export function createSecurityConfigTool(deps: ConfigViewDeps) {
       lines.push("--- Safety Evaluator ---")
       lines.push(`Enabled: ${se.enabled}`)
       lines.push(`Action Mode: ${se.actionMode}`)
+      lines.push(`Safety strategy: ${config.llm.systemOne.strategy}`)
+      lines.push(`System One output veto: ${config.llm.systemOne.outputVeto}`)
       lines.push(`Block Threshold: ${se.blockThreshold}`)
       lines.push(`Ask Threshold: ${se.askThreshold}`)
       lines.push(`Warn Threshold: ${se.warnThreshold}`)

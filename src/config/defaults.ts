@@ -144,6 +144,10 @@ export const DEFAULT_CONFIG: SecurityGuardConfig = {
     promptTemplate: "",
   },
 	  llm: {
+    systemOne: {
+      strategy: "systemTwo", outputVeto: false, providers: [], earlyReadPaths: [],
+      maxStateBytes: 1500, maxIndicator: 0.05, minChoice: 0.95, vetoThreshold: 0.95,
+    },
 	    enabled: false,
 	    debug: true,
 	    retryCount: 1,

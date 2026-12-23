@@ -1,4 +1,4 @@
-import type { LlmMessage, LlmProviderConfig, LlmRequestPolicy } from "../types.js"
+import type { DecisionRequest, LlmMessage, LlmProviderConfig, LlmRequestPolicy } from "../types.js"
 import type { LlmChatLogger } from "../audit/llm-chat-logger.js"
 import { buildLlmHeaders, callLlm, checkLlmHealth, LlmApiError } from "./client.js"
 import { DEFAULT_REQUEST_POLICY, ProviderOverloadError, registerProviderQueues, retryDelay } from "./request-queue.js"
@@ -35,6 +35,7 @@ function normalizeProvider(raw: Partial<LlmProviderConfig>, index: number): LlmP
 }
 
 export interface ProviderCallOptions {
+  systemOne?: DecisionRequest
   signal?: AbortSignal
   temperature?: number
   componentName?: string
@@ -111,7 +112,7 @@ export class ProviderChain {
    */
   async callValidated<T>(
     messages: LlmMessage[],
-    validate: (response: string) => T,
+    validate: (response: string, model: string) => T,
     options: ProviderCallOptions = {},
   ): Promise<T> {
     return withLlmRequest({
@@ -123,7 +124,7 @@ export class ProviderChain {
 
   private async runValidated<T>(
     messages: LlmMessage[],
-    validate: (response: string) => T,
+    validate: (response: string, model: string) => T,
     options: ProviderCallOptions,
   ): Promise<T> {
     const scope = currentLlmRequest()!
@@ -166,6 +167,7 @@ export class ProviderChain {
             this.debugLog?.(`LLM scheduling ${JSON.stringify({ requestID: scope.id, callID, attemptID, attempt: attempt + 1, phase: "inference", ...queue.snapshot() })}`)
             transportStarted = true
             response = await callLlm({
+              systemOne: options.systemOne,
               signal: scope.signal,
               requestID: scope.id,
               attemptID,
@@ -195,7 +197,7 @@ export class ProviderChain {
           checkRequest(scope.signal)
           if (!response.trim()) throw new Error("LLM returned an empty response")
 
-          const validated = validate(response)
+          const validated = validate(response, provider.model)
 
           // Success — reset cooldown for this provider
           this.exhaustedAt.delete(i)
