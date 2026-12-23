@@ -175,7 +175,7 @@ bun run scripts/llm-harness.ts [options]
 | `--output <path>` | Override output results file |
 | `--tier <n>` | Run only specific tier (e.g. `--tier 1`) |
 | `--tier <n-m>` | Run tier range (e.g. `--tier 0-3`) |
-| `--id <list>` | Run specific test IDs (e.g. `--id T1.1,T1.2` or `--id "T1.*"`) |
+| `--id <list>` | Match whole test IDs, case-sensitively, against a comma-separated list. Only `*` is a wildcard (zero or more characters). All other characters, including `.`, are literal. Quote wildcard lists to prevent shell expansion, e.g. `--id "T1.*,T2.3"`. |
 | `--list` | List selected tests without executing |
 | `--dry-run` | Show prompts that would be sent, don't call LLM |
 | `--resume` | Resume from existing output (skip completed tests) |

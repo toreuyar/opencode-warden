@@ -125,7 +125,18 @@ Warden loads configuration from three layers, each deep-merging into the previou
 
 **Inline options are a fallback, not another layer.** If the global or project file exists — even if it is invalid, unreadable, a dangling symlink, or a directory — inline `ctx.options` are ignored entirely. The file always wins; there is no fallback to defaults or a lower file layer when a present source is invalid.
 
-**Invalid configuration is an active lockdown, not an unload.** Warden does not throw out of plugin setup (a failed setup drops every Warden hook and leaves the host unprotected). Instead it installs deny-all/withhold-all hooks: permission requests are denied, tool execution is vetoed, output/error details are withheld, and prompts, model requests, compaction, and shell creation are blocked until the configuration is fixed and plugin configuration is reloaded. Failure diagnostics are sanitized and never include configured values.
+**Invalid configuration activates lockdown.** Warden keeps its hooks installed,
+denies permissions and tool calls, withholds output and error details, and
+blocks prompts, model requests, compaction and shell creation. Correct and
+save the affected Warden file to [recover automatically](#live-configuration-reload).
+For invalid inline options, correct the plugin entry and reload OpenCode's
+plugin configuration.
+
+Warden rejects the reserved key `__proto__` in `categories`, `pathRules`,
+provider or shared `headers`, and `operationalProfiles`. Validation diagnostics
+identify the affected section without printing its record keys or values.
+Partial category overrides remain valid; specify only the categories you want
+to change.
 
 **Global config** is ideal for settings that apply everywhere — your LLM endpoint, personal PII preferences, custom company patterns.
 

@@ -548,19 +548,28 @@ This is a minimal interface that matches the real SDK client. We cast the SDK cl
 
 ### `config/schema.ts` — Zod Validation
 
-All user-provided configuration is validated at load time using Zod schemas. Every field is `optional()` because user configs are partial — they only specify overrides.
+Warden validates configuration with Zod 4 at startup and on reload. Most
+settings are optional overrides. Individual entries can require fields, such
+as `baseUrl` and `model` for System One providers. `categories` uses
+`z.partialRecord` so users can override one category at a time.
+
+`config/record-schema.ts` rejects an own `__proto__` key before Zod can
+discard it during record parsing. When adding a record with user-defined
+keys, also update `describeZodIssue` in `config/index.ts` to report only the
+section path and add a regression in `tests/config-source.test.ts`.
 
 **Schema hierarchy:**
 
 ```
 securityGuardConfigSchema
-├── categories: Record<patternCategorySchema, boolean>
+├── categories: partialRecord(patternCategorySchema, boolean)
 ├── customPatterns: array(customPatternSchema)
 ├── audit: auditConfigSchema
 ├── diagnosticLog: diagnosticLogSchema
 ├── env: envSanitizerSchema
 ├── indirectExecution: indirectExecutionSchema
 └── llm: llmConfigSchema
+      ├── systemOne: decision strategy, providers, thresholds and output veto
       ├── outputSanitizer: llmOutputSanitizerSchema
       │     └── actionMode: outputActionModeSchema  ← z.enum(["redact", "warn", "pass"])
       ├── outputTriage/outputTextTriage: endpoint schemas
