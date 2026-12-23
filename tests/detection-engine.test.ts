@@ -53,6 +53,24 @@ More text`
     expect(result.matches.length).toBeGreaterThanOrEqual(3)
   })
 
+  test("dense replacements preserve original offsets, adjacency, overlaps and Unicode gaps", () => {
+    const base = engine.getPatterns()[0]
+    const scanner = new DetectionEngine([
+      { ...base, id: "expand", pattern: /B/g, redact: () => "$&long" },
+      { ...base, id: "short", pattern: /A/g, redact: () => "unused" },
+      { ...base, id: "remove", pattern: /AA/g, redact: () => "" },
+    ])
+    const input = Array(1000).fill("AAB").join("🌿")
+    const result = scanner.scan(input)
+    expect(result.redacted).toBe(Array(1000).fill("$&long").join("🌿"))
+    expect(result.matches).toHaveLength(2000)
+    expect(result.matches.every((m, i) =>
+      m.startIndex === Math.floor(i / 2) * 5 + (i % 2) * 2 &&
+      input.slice(m.startIndex, m.endIndex) === m.original &&
+      m.patternId === (i % 2 ? "expand" : "remove"),
+    )).toBe(true)
+  })
+
   test("scan handles overlapping matches", () => {
     // If a JWT matches both JWT pattern and bearer token pattern, keep the longer match
     const input = "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"

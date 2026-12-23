@@ -401,7 +401,7 @@ The `DetectionEngine` class (`src/detection/engine.ts`) is the core scanning com
 2. Find all matches via `regex.exec()` loop
 3. Call `pattern.redact(match)` — skip if redaction equals original (e.g., private IP addresses)
 4. Resolve overlapping matches (longer match wins; if same length, higher confidence wins)
-5. Apply replacements from end-to-start (preserves earlier string indices)
+5. Join unchanged input slices and replacements in ascending order using original offsets
 
 **Pattern structure:**
 ```typescript

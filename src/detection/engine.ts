@@ -59,23 +59,18 @@ export class DetectionEngine {
     // Resolve overlapping matches: keep the longer match
     const resolved = resolveOverlaps(allMatches)
 
-    // Sort by startIndex descending to apply replacements from end to start
-    resolved.sort((a, b) => b.startIndex - a.startIndex)
-
-    // Apply redactions
-    let redacted = input
+    // Resolved matches are disjoint and ascending. Read original offsets
+    // throughout so dense scans never rebuild the whole string per match.
+    const parts: string[] = []
+    let cursor = 0
     for (const m of resolved) {
-      redacted =
-        redacted.substring(0, m.startIndex) +
-        m.redacted +
-        redacted.substring(m.endIndex)
+      parts.push(input.slice(cursor, m.startIndex), m.redacted)
+      cursor = m.endIndex
     }
-
-    // Re-sort for output (ascending by position)
-    resolved.sort((a, b) => a.startIndex - b.startIndex)
+    parts.push(input.slice(cursor))
 
     return {
-      redacted,
+      redacted: parts.join(""),
       matches: resolved,
       hasDetections: true,
     }

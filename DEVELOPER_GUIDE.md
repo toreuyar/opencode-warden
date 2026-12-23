@@ -640,23 +640,15 @@ This is the most important method in the codebase. Here is its algorithm:
 
 4. Resolve overlapping matches (see resolveOverlaps below)
 
-5. Sort resolved matches by startIndex DESCENDING (end → start)
+5. Walk resolved matches in ascending order, appending each unchanged
+   input slice and replacement. Append the tail and join once.
 
-6. Apply replacements using substring concatenation:
-   redacted = redacted.substring(0, m.startIndex)
-            + m.redacted
-            + redacted.substring(m.endIndex)
-
-   (Working from end to start preserves earlier indices)
-
-7. Re-sort matches by startIndex ASCENDING (for output)
-
-8. Return { redacted, matches: resolved, hasDetections: true }
+6. Return { redacted, matches: resolved, hasDetections: true }
 ```
 
 **Why create a fresh RegExp?** Global regexes (`/g` flag) maintain `lastIndex` state. If the same pattern object is reused across calls, `lastIndex` would carry over and skip matches. Creating a fresh `RegExp` from `pattern.source` and `pattern.flags` resets this state.
 
-**Why apply replacements from end to start?** When you replace text at position N, all positions after N shift. By working backwards, earlier positions remain valid.
+**Why slice the original input?** All offsets remain valid even when replacement lengths differ. Joining once avoids rebuilding the string for each detection. See [scanner benchmark](scripts/SCANNER_BENCH.md).
 
 #### `resolveOverlaps(matches: DetectionMatch[]): DetectionMatch[]`
 
