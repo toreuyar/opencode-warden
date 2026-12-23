@@ -59,7 +59,7 @@
     "url": "https://github.com/toreuyar/opencode-warden/issues"
   },
   "dependencies": {
-    "sh-ast": "0.12.0",
+    "sh-ast": "0.17.0",
     "zod": "^4.6.7"
   },
   "peerDependencies": {

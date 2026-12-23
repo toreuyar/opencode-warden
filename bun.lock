@@ -5,7 +5,7 @@
     "": {
       "name": "opencode-warden",
       "dependencies": {
-        "sh-ast": "0.12.0",
+        "sh-ast": "0.17.0",
         "zod": "^4.6.7",
       },
       "devDependencies": {
@@ -445,7 +445,7 @@
 
     "semver": ["semver@7.8.5", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA=="],
 
-    "sh-ast": ["sh-ast@0.12.0", "", {}, "sha512-ox9ZmXFAwoqirULczi8BNlBlcR0GvHerR0pJOZZvOo5ilhNE54I6LEhwhqnWlVkgK4Nt77wyb/GQHBrsIkZrlg=="],
+    "sh-ast": ["sh-ast@0.17.0", "", {}, "sha512-9DGtw6trys+2etkJvH8hg3yEc19aC9kzSJi2fYDKjQhG2gKYfA4CKO7thHpuCNYhbSeDYpqGb/Z8oCvJOdwhvA=="],
 
     "shebang-command": ["shebang-command@2.0.0", "", { "dependencies": { "shebang-regex": "^3.0.0" } }, "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA=="],
 
