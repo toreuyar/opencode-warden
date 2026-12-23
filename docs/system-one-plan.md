@@ -1,6 +1,6 @@
 # System One for OpenCode Warden
 
-**Unreleased experimental integration · questionnaire v1 · 2026-12-23.** See
+**Warden 2.3.0 · experimental integration · questionnaire v1 · 2026-12-23.** See
 [runtime configuration and policy](configuration.md#system-one-experimental).
 The existing reasoning evaluator remains the recommended default.
 

@@ -4,7 +4,58 @@ All notable user-facing changes to OpenCode Warden are recorded here. The
 project follows [Semantic Versioning](https://semver.org/). Release notes for
 versions before 2.0.0 are available in the git history and release tags.
 
-## [Unreleased]
+## [2.3.0] — 2026-12-23
+
+**Upgrading from 2.2.0:** Warden now reloads policy as you edit it, supports
+one-time review of individual tool calls, and fixes a freeze when scanning
+YAML. You can keep your existing configuration format. No additional model
+is required.
+
+### What changes on upgrade
+
+- **Configuration edits take effect automatically.** Warden watches both
+  global and project files. During reload, protected operations block and
+  output is withheld. An invalid save keeps Warden in lockdown until you
+  correct it. Warden rejects stale approvals and output from the previous
+  configuration. See [live reload](docs/configuration.md#live-configuration-reload).
+- **High risk now requires review by default.** The safety evaluator's
+  `blockThreshold` moves from `high` to `critical`; the new `askThreshold`
+  defaults to `high`, and `warnThreshold` remains `medium`. Explicit threshold
+  overrides still apply. With the default `interactive: false`, a required
+  review denies the call. Set `blockThreshold: "high"` to retain the 2.2.0
+  hard block at high risk even with interactive review enabled.
+- **Check provider privacy before upgrading.** On OpenCode **2.3.2**,
+  eligible safety evaluations can include the associated user message
+  verbatim, including when sent to a fallback provider. This applies even
+  with System One off. Warden omits unavailable or oversized messages and
+  attachment contents. User text cannot grant approval.
+- **Host compatibility:** The minimum supported OpenCode version remains
+  2.0.18. One-time review and associated-message lookup are gated to **exactly
+  2.3.2** in this release. When review is unavailable, calls that need it
+  are denied. OpenCode 1.x users should stay on Warden 1.3.0.
+
+### Added
+
+- **One-time tool review.** Set `interactive: true` on OpenCode 2.3.2 to
+  combine applicable path and evaluator `ask` decisions into one request
+  for the pending invocation. A fresh `once` reply covers only that call.
+  Hard denials, evaluator failures and host permissions still apply.
+- **Ordered read/write path rules.** Opt in to `version: 2` for per-action
+  `allow`, `ask` and `block` rules. Project rules are considered first.
+  V2 replaces legacy path lists, including their built-in defaults. Use a
+  V2 global file and a V2 project file if present; mixed versions lock down.
+  Warden leaves existing files untouched. [Migration guidance](docs/configuration.md#version-2-path-rules).
+- **Executable integrity checks.** `indirectExecution.trustedBinaries` pins
+  an exact path to a SHA-256 digest for shell calls covered by indirect
+  execution analysis. A missing or changed pin target blocks. A matching
+  pin does not trust the directory or skip other command checks. Protect
+  the configuration and executable against modification: the target can
+  change between verification and execution.
+- **Reload status.** `security_dashboard` and `security_config` show the
+  active revision, reload time and pending permission reconciliation.
+  Reload preserves session statistics and written-file provenance, but
+  clears temporary overrides, evaluator histories, deduplication and
+  runtime rules. Warden retains session denies whose ownership is uncertain.
 
 ### Experimental
 
@@ -30,39 +81,6 @@ versions before 2.0.0 are available in the git history and release tags.
 
 - Prevent Kubernetes secret scanning from freezing OpenCode on ordinary YAML
   by scanning `data:` blocks one line at a time ([#3](https://github.com/toreuyar/opencode-warden/issues/3)).
-
-### Added
-
-- One-time tool-call review on OpenCode 2.3.2: static path and LLM `ask`
-  decisions share one Warden request per invocation. Review defaults to deny
-  unless `interactive` is enabled. OpenCode's own permissions remain independent.
-- Added `llm.safetyEvaluator.askThreshold` (default `high`) and changed the
-  default `blockThreshold` from `high` to `critical`. Explicit block verdicts
-  in the high-risk tier still block; `warnThreshold` remains `medium`.
-- Added opt-in V2 ordered read/write path rules (`allow`, `ask`, `block`)
-  and migration staging. Existing V1 configurations are not rewritten.
-- Safety evaluators can use the bounded, associated user message as intent
-  context. Configured safety providers, including fallbacks, may receive its
-  verbatim text; attachment contents are excluded.
-
-- Add opt-in `indirectExecution.trustedBinaries` exact-path SHA-256 pins for
-  intercepted non-system executables; verify bytes on every call, block missing
-  or changed pins, and retain existing policy for all other commands. This
-  pre-execution check is subject to shell-execution races and does not protect
-  an attacker-writable configuration.
-- Automatically watch global and project Warden configuration files. Stable
-  saves rebuild configuration-dependent components and refresh the tool registry
-  without restarting OpenCode or re-registering enforcement hooks.
-- Fail-closed reload transitions, invalid-save lockdown, and automatic recovery
-  after correcting configuration, including initially invalid configurations.
-- Cancel retired evaluations and reject stale approvals/output. Preserve session
-  statistics and written-file provenance; reset temporary overrides, evaluator
-  histories, deduplication and in-memory custom detection rules.
-- Reconcile provably owned session deny rules across configuration changes.
-  Ambiguous external permission changes preserve existing rules and are reported
-  as pending reconciliation instead of deleting user policy.
-- Add reload revision/time and pending permission reconciliation to dashboard
-  and configuration tool output, plus a bounded standalone host probe.
 
 ## [2.2.0] — 2026-11-22
 

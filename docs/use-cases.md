@@ -56,7 +56,7 @@ you need when adapting them.
 ## 3. Security-Conscious Workflow — LLM Safety with User Prompts
 
 Enable one-time Warden review for eligible operations on OpenCode 2.3.2
-with the unreleased build:
+with Warden 2.3.0:
 
 ```json
 {
@@ -278,8 +278,8 @@ Use an isolated project with synthetic inputs. The [CLM study](system-one-benchm
 found missed indicators and high-probability mistakes. Keep `systemTwo` for
 normal use. This trial adds a second check and can increase latency and blocks.
 
-1. [Build and load the source plugin](../README.md#install-from-source).
-   Published Warden 2.2.0 lacks this feature. Avoid loading both copies.
+1. [Install Warden 2.3.0](../README.md#install-warden-230-on-opencode-2x).
+   If you use a source build, avoid loading both copies.
 2. Start with [the two-provider JSON example](../opencode-warden.system-one.example.json).
    Replace `your-reasoning-model`, check the CLM model name and set addresses
    reachable **from OpenCode**. The reasoning endpoint must serve chat

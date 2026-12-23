@@ -957,7 +957,7 @@ It intentionally does **not** list every tool description or category (tests enf
 
 ## LLM Integration — `src/llm/`
 
-### Live configuration generations (next release)
+### Live configuration generations (2.3.0)
 
 `src/config/runtime.ts` installs stable hook wrappers and one tool transform.
 `src/index.ts` supplies the runtime factory through a captured registration

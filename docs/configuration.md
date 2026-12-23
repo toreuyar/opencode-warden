@@ -4,8 +4,7 @@
 
 ## System One (experimental)
 
-Available in the unreleased source build. Warden 2.2.0 does not implement
-this section. See the [complete two-provider file](../opencode-warden.system-one.example.json)
+Available starting with Warden 2.3.0. See the [complete two-provider file](../opencode-warden.system-one.example.json)
 and [verification procedure](use-cases.md#9-system-one-consensus-trial).
 Use Warden's `opencode-warden.json` for these options. OpenCode's own
 `opencode.json` registers the plugin.
@@ -132,11 +131,13 @@ Warden loads configuration from three layers, each deep-merging into the previou
 
 **Project config** is ideal for project-specific overrides — additional blocked paths, allowlisted files, project-specific tools to monitor.
 
-### Tool-call approval (unreleased)
+### Tool-call approval
 
 `interactive` is a top-level Warden setting. By default (`false`), a call
 requiring review is blocked without prompting. Set `"interactive": true` to
-enable one-time approval in OpenCode 2.3.2.
+enable one-time approval on exactly OpenCode 2.3.2. Other host versions
+deny calls requiring Warden review. Associated-message lookup also requires
+exactly 2.3.2.
 
 With default thresholds, routine maintenance (`medium`) can proceed with a
 warning. A bounded outage (`high`) can require approval; a prohibited
@@ -153,7 +154,7 @@ unrequested effects. Attachment contents are not supplied. If the message
 cannot be associated reliably or is too large, evaluation continues using
 the operation itself. The message is context, not approval.
 
-### Version 2 path rules (unreleased)
+### Version 2 path rules
 
 An unversioned config or `"version": 1` keeps the legacy path lists. V2
 requires a V2 global file and, if present, a V2 project file. Mixed versions
@@ -179,7 +180,7 @@ other checks still apply. On surfaces without attributable tool approval
 
 ### Live configuration reload
 
-**Next release; not included in published 2.2.0.** Warden watches both
+Starting in 2.3.0, Warden watches both
 `~/.config/opencode/opencode-warden.json` and
 `<project>/.opencode/opencode-warden.json` automatically. No new option is
 required. Parent-directory watches handle editor atomic replacements and files
@@ -236,15 +237,15 @@ isolated configuration and a synthetic loopback model.
 ### Runtime compatibility
 
 Warden's plugin version is independent of the OpenCode host version. This
-documentation describes Warden **2.2.0**, which targets the V2 plugin API on the
+documentation describes Warden **2.3.0**, which targets the V2 plugin API on the
 OpenCode **2.x** line.
 
 | OpenCode host | Warden plugin | Notes |
 |---|---|---|
 | OpenCode 1.x (V1 plugin API) | **1.3.0**, pinned | Warden 1.3.0 is the last release for OpenCode 1.x (`@opencode-ai/plugin` `^1.2.0`). Install `opencode-warden@1.3.0`; do not install Warden 2.x. |
-| OpenCode 2.0.0–2.0.17 | **2.2.0** | Below the declared supported floor; not verified. Loads with a warning and keeps protections installed. |
-| OpenCode 2.0.18–2.0.28 | **2.2.0** | Declared supported floor; the bounded 2.0.18 runtime probe used Warden 2.0.0, not 2.2.0. Blocks through the older untyped per-call rejection path; typed `Tool.Error` vetoes require 2.0.29+. |
-| OpenCode 2.0.29+ | **2.2.0** | Supported. The typed veto mapping introduced in 2.0.29 is source/package-verified; not runtime-probed on a 2.0.29 or 2.1.4 binary. |
+| OpenCode 2.0.0–2.0.17 | **2.3.0** | Below the declared supported floor; not verified. Loads with a warning and keeps protections installed. |
+| OpenCode 2.0.18–2.0.28 | **2.3.0** | Declared supported floor; the bounded 2.0.18 runtime probe used Warden 2.0.0. Blocks through the older untyped per-call rejection path; typed `Tool.Error` vetoes require 2.0.29+. |
+| OpenCode 2.0.29+ | **2.3.0** | Typed veto mapping verified in the SDK. One-time review and associated user intent require exactly OpenCode 2.3.2. |
 
 The supported 2.x floor is **OpenCode 2.0.18** (`@opencode/plugin` peer
 `^2.0.18`; development and type-checking use the 2.1.4 SDK).
@@ -366,8 +367,7 @@ When enabled, an additional `*-llm.log` file in the same directory records LLM c
 | `indirectExecution.systemPrompt` | `string` | `""` | Custom system prompt (empty = built-in default) |
 | `indirectExecution.promptTemplate` | `string` | `""` | Custom prompt template (empty = built-in default) |
 
-**Pin one binary without trusting its directory** (unreleased source feature; not
-available in the published 2.2.0 bundle):
+**Pin one binary without trusting its directory** (introduced in 2.3.0):
 
 ```json
 {
@@ -492,9 +492,8 @@ registration: increasing capacity admits waiting work immediately; decreasing
 it lets active requests finish before admitting more. Reducing queue capacity
 affects new arrivals, not already admitted waiters. No process restart is
 required. There is no coordination across separate processes.
-In the next release, edits to Warden's JSON are watched automatically. Provider
-limits update as the new runtime activates. Warden 2.2.0 still requires a plugin
-configuration reload.
+In Warden 2.3.0, saving a Warden JSON file updates provider limits when the
+new configuration activates. In 2.2.0 this required a plugin configuration reload.
 
 Queue wait does **not** consume the provider's HTTP/inference `timeout`. Every
 waiter has its own deadline and promise; expired entries are removed. Success,
@@ -1074,7 +1073,7 @@ With the LLM enabled, an unavailable evaluator/sanitizer blocks LLM-evaluated op
 }
 ```
 
-**Permission mode with one-time Warden review** (source build, OpenCode 2.3.2):
+**Permission mode with one-time Warden review** (Warden 2.3.0, OpenCode 2.3.2):
 
 ```json
 {

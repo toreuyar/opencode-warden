@@ -4,7 +4,7 @@
 
 ## Audit Logging
 
-### System One screening (unreleased)
+### System One screening (2.3.0)
 
 The normal tool audit records the enforcement outcome. A valid System One
 output veto uses the block reason `System One output veto`. An incomplete or

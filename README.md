@@ -34,17 +34,15 @@ evaluation blocks the operation; it never silently bypasses the guard.
 
 ## Quick Start
 
-**Release status:** The installation examples pin Warden 2.2.0. The
-[unreleased changes](CHANGELOG.md#unreleased), including System One, require
-a build from this branch until a new version is published. Warden 2.2.0
-does not enforce `llm.systemOne` settings.
+**Upgrading from 2.2.0?** Review the [2.3.0 upgrade notes](#upgrading-from-220-to-230)
+for changes to live configuration, high-risk calls and provider privacy.
 
 **1. Install the plugin.** For OpenCode 2.0.18+, add Warden to
 `~/.config/opencode/opencode.json` (global) or `./opencode.json` (one project):
 
 ```json
 {
-  "plugins": ["opencode-warden@2.2.0"]
+  "plugins": ["opencode-warden@2.3.0"]
 }
 ```
 
@@ -80,7 +78,7 @@ after adding it. OpenCode 1.x users should use [Warden 1.3.0](#install-warden-13
 
 Place this file at `.opencode/opencode-warden.json` in your project root or `~/.config/opencode/opencode-warden.json` for global settings.
 
-**Live configuration (next release):** saving either Warden config file applies
+**Live configuration:** saving either Warden config file applies
 changes automatically, without restarting OpenCode. Invalid saves activate
 lockdown; correcting the file restores protection automatically. See
 [live reload behavior](docs/configuration.md#live-configuration-reload).
@@ -92,15 +90,14 @@ The complete example includes an **inactive** CLM endpoint. For an isolated
 trial with both providers enabled, see the [consensus example](opencode-warden.system-one.example.json)
 and [setup and verification steps](docs/use-cases.md#9-system-one-consensus-trial).
 
-**Unreleased source feature — pinned executables:** `indirectExecution.trustedBinaries`
+**Pinned executables:** `indirectExecution.trustedBinaries`
 accepts an exact executable path and a SHA-256 digest instead of trusting an
 entire user-writable directory through `systemPaths`. A changed binary blocks;
 Warden still applies other command checks. It is a pre-execution integrity
 check, not atomic execution or protection against an editable config. See
 [configuration and limitations](docs/configuration.md#indirectexecution--indirect-execution-prevention).
-This is not yet in the published 2.2.0 plugin.
 
-### New in 2.2.0: one GPU, many tool calls
+### One GPU, many tool calls
 
 Parallel tool calls no longer have to overwhelm a single-request evaluator.
 Add this policy to your LLM endpoint or provider configuration:
@@ -167,7 +164,7 @@ for cancellation behavior, live limit updates, recovery pauses, and dashboard me
 
 ### Prerequisites
 
-- **OpenCode 2.x** for Warden **2.2.0**. The declared supported floor is
+- **OpenCode 2.x** for Warden **2.3.0**. The declared supported floor is
   **OpenCode 2.0.18** (`@opencode/plugin` `^2.0.18`). Development and
   type-checking use the 2.1.4 SDK; the peer range expresses the 2.0.18 API floor
   that Warden's used surface is verified against. Hosts on 2.0.0–2.0.17 are
@@ -179,7 +176,7 @@ for cancellation behavior, live limit updates, recovery pauses, and dashboard me
   plugin API and is not a drop-in replacement on a V1 host.
 - [Bun](https://bun.sh) runtime (OpenCode uses Bun for plugins)
 
-### Install Warden 2.2.0 on OpenCode 2.x
+### Install Warden 2.3.0 on OpenCode 2.x
 
 Add the pinned package to the native V2 `plugins` array in your OpenCode configuration.
 Installing by **package name** is the supported form; OpenCode resolves the
@@ -189,7 +186,7 @@ published `exports` correctly:
 
 ```json
 {
-  "plugins": ["opencode-warden@2.2.0"]
+  "plugins": ["opencode-warden@2.3.0"]
 }
 ```
 
@@ -197,11 +194,11 @@ published `exports` correctly:
 
 ```json
 {
-  "plugins": ["opencode-warden@2.2.0"]
+  "plugins": ["opencode-warden@2.3.0"]
 }
 ```
 
-You may omit `@2.2.0` to track the newest release, but pinning avoids surprise
+You may omit `@2.3.0` to track the newest release, but pinning avoids surprise
 upgrades. OpenCode installs npm plugins automatically with Bun at startup.
 
 ### Install Warden 1.3.0 on OpenCode 1.x
@@ -216,19 +213,19 @@ OpenCode 1.x uses the V1 plugin API. Pin the last Warden release for that line:
 
 Use the same `plugin` array in either the global or project `opencode.json`.
 Warden 1.3.0 is published on npm with peer dependency
-`@opencode-ai/plugin` `^1.2.0`. **Do not install `opencode-warden@2.2.0` on
+`@opencode-ai/plugin` `^1.2.0`. **Do not install `opencode-warden@2.3.0` on
 OpenCode 1.x.** An unpinned install can resolve differently after a new release
 is tagged `latest`, so pin `1.3.0` explicitly. For the 1.3.0 configuration
 reference, use the [v1.3.0 README](https://github.com/toreuyar/opencode-warden/blob/v1.3.0/README.md)
 and [v1.3.0 example config](https://github.com/toreuyar/opencode-warden/blob/v1.3.0/opencode-warden.example.json)
-rather than this 2.2.0 documentation.
+rather than this 2.3.0 documentation.
 
 ### Install from Source
 
 If you prefer to run from source (for development or customization):
 
 ```bash
-# Current development branch for OpenCode 2.x (includes unreleased work)
+# Current development branch for OpenCode 2.x
 git clone https://github.com/toreuyar/opencode-warden.git
 cd opencode-warden
 bun install
@@ -294,11 +291,11 @@ Warden line that matches your host's plugin API:
 | OpenCode host | Warden plugin | Status |
 |---|---|---|
 | **OpenCode 1.x** (V1 plugin API) | **1.3.0**, pinned exactly | Last Warden release for OpenCode 1.x. Published with `@opencode-ai/plugin` `^1.2.0`. **Do not install Warden 2.x on OpenCode 1.x.** |
-| **OpenCode 2.0.0–2.0.17** | **2.2.0** | **Below the declared supported floor (2.0.18); not verified.** Warden loads with a warning and keeps protections installed, but host compatibility is not guaranteed. |
-| **OpenCode 2.0.18–2.0.28** | **2.2.0** | **Supported floor.** Warden 2.0.0 was bounded-runtime-validated on 2.0.18 with local mocks. Blocking uses the untyped path; typed `Tool.Error` vetoes require 2.0.29+. No new host probe for 2.2.0. |
-| **OpenCode 2.0.29+** | **2.2.0** | Supported. The typed per-call veto mapping introduced in 2.0.29 is source/package-verified; **not runtime-probed on a 2.0.29 or 2.1.4 binary**. See [Verification status](#runtime-boundaries). |
+| **OpenCode 2.0.0–2.0.17** | **2.3.0** | Below the supported floor. Warden warns and keeps protections installed; host compatibility is unverified. |
+| **OpenCode 2.0.18–2.0.28** | **2.3.0** | Supported with untyped per-call blocking. Historical 2.0.18 probes used Warden 2.0.0. |
+| **OpenCode 2.0.29+** | **2.3.0** | Typed per-call veto mapping verified in the SDK. One-time Warden review and associated user intent require **exactly OpenCode 2.3.2**. |
 
-OpenCode 2.x is the target line for Warden 2.2.0, but **not every 2.x host is
+OpenCode 2.x is the target line for Warden 2.3.0, but **not every 2.x host is
 verified**. The minimum declared floor is 2.0.18. Warden does not claim that all
 OpenCode 2.x versions are certified.
 
@@ -320,7 +317,7 @@ replay also passed: the tool-less title request had no policy, sent
 the public generate request had the policy and normal tools, sent redacted text,
 and returned `PROBE_DONE`. These replays are bounded validation, not
 certification of every behavior, and do not scrub at-rest input. Live rendered
-TUI toasts and the 2.0.29+/2.1.4 binaries remain untested; the
+TUI toasts and the 2.0.29 and 2.1.4 binaries remain untested; the
 structured-output content path passed at runtime, while the content-less
 fallback branch is unit-test only.
 
@@ -353,7 +350,7 @@ the [frozen questions](src/llm/system-one-v1.json), and the
 - With the LLM enabled, an unreachable/misconfigured evaluator or sanitizer blocks the operation regardless of `actionMode` (`warn` and `permission` do not allow an outage through). The explicit `llm.enabled: false` mode is deterministic-only and does not block because of LLM absence.
 - The default LLM safety thresholds are `warnThreshold: "medium"`, `askThreshold: "high"`, and `blockThreshold: "critical"`. High-risk calls require approval or are blocked outright; critical calls always block. Existing explicit threshold overrides still apply.
 - `interactive` defaults to `false`: review-required calls deny without prompting. With `true` on OpenCode 2.3.2, Warden combines all its requirements for the current tool invocation into one `warden_tool_review` assertion. Only a fresh `once` reply releases that invocation. Identical later calls are evaluated afresh. OpenCode independently enforces its own permission rules and may ask or deny. See [combined review](DEVELOPER_GUIDE.md#combined-native-review). The unreleased `nonInteractive` key is rejected; replace it with `interactive` and invert the value.
-- V2 path rules require a V2 global config and, if present, a V2 project config. Unversioned and V1 configs keep their legacy path rules. Warden does not automatically rewrite existing files. See [path-rule precedence and migration](docs/configuration.md#version-2-path-rules-unreleased) before switching.
+- V2 path rules require a V2 global config and, if present, a V2 project config. Unversioned and V1 configs keep their legacy path rules. Warden does not automatically rewrite existing files. See [path-rule precedence and migration](docs/configuration.md#version-2-path-rules) before switching.
 - On verified OpenCode hosts, the safety evaluator can receive the tool call’s associated user message verbatim as bounded intent data. The configured evaluator and its fallbacks must be trusted with that text. Warden does not send attachments, guess missing context, or treat user text as native approval.
 - A 2.x runtime below 2.0.18 produces a warning but keeps all protections installed. On 2.0.18–2.0.28, Warden also warns that typed per-call vetoes require 2.0.29+; blocking uses the older untyped path. Warden never refuses setup for a version mismatch, because a failed plugin setup would leave the host entirely unprotected. This does not extend V1 compatibility to OpenCode 1.x.
 
@@ -366,7 +363,28 @@ the [frozen questions](src/llm/system-one-v1.json), and the
 - **Verification status:** bounded runtime validation was performed on **OpenCode 2.0.18** (the declared floor) with the built Warden 2.0.0, loaded through a root `index.js` entrypoint and using local mocks rather than an external provider. It passed config precedence and inline fallback, invalid-config lockdown, V2 path/shell/subagent blocking, write/read/error redaction, bounded secret-write replay with structural tool-call-input projection redaction (exit 0, next request redacted, policy present), outbound tool-result redaction and policy injection, title and generate replay (title redacted with no policy and preserved `Replay Title`; generate redacted with policy/tools and returned `PROBE_DONE`), shell backstop, evaluator/sanitizer outage blocking in `warn`, explicit `llm.enabled: false` deterministic mode, `session.update({ permissions })` preservation and application, server RPC/SSE notification delivery, and compaction policy injection plus redaction with a valid summary. These are bounded results, not a certification of every host behavior. They were not run on 2.1.4. The **typed per-call veto mapping** (`Tool.Error`) was introduced in `@opencode/plugin` 2.0.29 and is source/package-verified there and in 2.1.4; on 2.0.18–2.0.28 the host uses the older untyped per-call rejection path, which the 2.0.18 validation exercised. **Live rendered TUI toasts remain untested** (server RPC/SSE delivery passed on 2.0.18). Structured output passed at runtime through the host-normalized content path; the content-less structured fallback branch is unreachable on 2.0.18 and remains unit-test only.
 - **Notifications:** UI alerts are UX-only. Enforcement decisions, blocks, and audit records do not depend on a toast or TUI connection succeeding.
 
-## Versioning and upgrading to 2.2.0
+## Upgrading from 2.2.0 to 2.3.0
+
+Change the plugin pin to `opencode-warden@2.3.0` and reload the OpenCode
+plugin configuration. Existing V1 and unversioned Warden files need no
+conversion. Review these changes before upgrading:
+
+- **Provider privacy:** On OpenCode 2.3.2, the safety evaluator and its
+  fallbacks may receive the associated user message verbatim, even with
+  System One disabled. Attachment contents are excluded.
+- **Review thresholds:** High risk now requires review by default. Without
+  an available review or with `interactive: false` (default), the call is
+  denied. Set `llm.safetyEvaluator.blockThreshold` to `"high"` to keep the
+  previous hard block. Critical calls and evaluator failures always block.
+- **Live reload:** Warden watches policy files automatically. Invalid edits
+  activate lockdown until corrected. Reload clears temporary overrides,
+  evaluator history and in-memory rules.
+- **Opt-in features:** One-time review, ordered V2 path rules, executable
+  pins and experimental System One screening all require configuration.
+  The reasoning evaluator remains the recommended strategy.
+
+See the [2.3.0 release notes](CHANGELOG.md#230--2026-12-23) for details,
+including the Kubernetes YAML freeze fix and scanner improvements.
 
 For capacity-limited evaluator servers, see
 [provider concurrency, queueing, and retries](docs/configuration.md#provider-concurrency-queueing-and-retries)
@@ -375,15 +393,15 @@ sessions and `maxAttempts`/`initialDelayMs` for exponential-backoff retries.
 Overall deadlines, cancellation, endpoint recovery pauses, live limit updates,
 and queue metrics in `security_dashboard` are included in this release.
 
-**Warden 2.2.0 is the plugin version.** It is separate from the OpenCode host
-version. Warden 2.2.0 targets the OpenCode V2 plugin API with a supported host
+**Warden 2.3.0 is the plugin version.** It is separate from the OpenCode host
+version. Warden 2.3.0 targets the OpenCode V2 plugin API with a supported host
 floor of **OpenCode 2.0.18** (`@opencode/plugin` peer `^2.0.18`, developed and
 type-checked against 2.1.4). References to OpenCode 2.0.18 elsewhere describe the
 declared floor and the bounded-validation host, not the Warden version.
 Typed per-call `Tool.Error` vetoes are available from host 2.0.29; earlier
 supported hosts (2.0.18–2.0.28) still block per call through the untyped path.
 
-### Changes from 2.1.0
+### Earlier changes from 2.1.0 to 2.2.0
 
 - Configure endpoint-wide concurrency, bounded queues, retry attempts, and
   exponential backoff. Limits are shared across sessions in one process.
@@ -424,7 +442,7 @@ supported hosts (2.0.18–2.0.28) still block per call through the untyped path.
    below the floor and load with a warning; 2.0.18–2.0.28 load with a
    typed-veto advisory and block through the older untyped path exercised on
    2.0.18.
-3. **Upgrade the plugin** to `opencode-warden@2.2.0` and reload plugin configuration.
+3. **Upgrade the plugin** to `opencode-warden@2.3.0` and reload plugin configuration.
 4. **Remove obsolete tool entries.** V2 has no `list` tool, so `excludedTools`
    now defaults to `[]`; delete any `"list"` entry.
 5. **Keep legacy config names if you prefer.** `bash`, `task`, and `filePath`

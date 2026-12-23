@@ -187,7 +187,7 @@ Hook ordering across plugins is registration order; there is no priority API. Wa
 
 ### Live configuration reload
 
-The next release uses `src/config/runtime.ts` to install stable wrappers and
+Warden 2.3.0 uses `src/config/runtime.ts` to install stable wrappers and
 capture each runtime factory's handlers/transform. Do not directly re-register
 host hooks on config edits. `src/config/watcher.ts` checks global/project source
 content through parent watches, one-second reconciliation, and hook-boundary
