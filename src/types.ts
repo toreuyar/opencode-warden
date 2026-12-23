@@ -62,6 +62,8 @@ export interface DetectionPattern {
   name: string
   category: PatternCategory
   pattern: RegExp
+  /** Optional contextual scanner. Offsets refer to the full input. */
+  findMatches?: (input: string, regex: RegExp) => Iterable<{ index: number; 0: string }>
   redact: (match: string) => string
   confidence: ConfidenceLevel
   source?: PatternSource

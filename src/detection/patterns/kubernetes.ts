@@ -1,11 +1,47 @@
 import type { DetectionPattern } from "../../types.js"
 
+// Walk each line once. Looking backwards across preceding YAML keys can
+// cause exponential backtracking even when the document has no data block.
+function* findSecretValues(input: string, valuePattern: RegExp) {
+  let blockIndent = -1
+  let pendingKeyIndent = -1
+  for (const line of input.matchAll(/[^\n]+/g)) {
+    const text = line[0].trimStart()
+    if (!text || text.startsWith("#")) continue
+    const indent = line[0].length - text.length
+    if (indent <= blockIndent) {
+      blockIndent = -1
+      pendingKeyIndent = -1
+    }
+    if (blockIndent < 0) {
+      const header = /^(-[ \t]+)?data:[ \t]*(?:#.*)?\r?$/.exec(text)
+      if (header) blockIndent = indent + (header[1]?.length ?? 0)
+      continue
+    }
+
+    const key = /^[\w.-]+:[ \t]*/.exec(text)
+    const continued = pendingKeyIndent >= 0 && indent > pendingKeyIndent
+    pendingKeyIndent = -1
+    if (!key && !continued) continue
+    const start = key?.[0].length ?? 0
+    const value = text.slice(start)
+    if (key && !value.trim()) {
+      pendingKeyIndent = indent
+      continue
+    }
+    valuePattern.lastIndex = 0
+    const match = valuePattern.exec(value)
+    if (match) yield { index: line.index + indent + start, 0: match[0] }
+  }
+}
+
 export const kubernetesPatterns: DetectionPattern[] = [
   {
     id: "k8s-secret-data-value",
     name: "Kubernetes Secret Data Value",
     category: "kubernetes",
-    pattern: /(?<=data:\s*\n(?:\s+\w+:\s*[^\n]*\n)*\s+\w+:\s*)[A-Za-z0-9+/=]{20,}/g,
+    pattern: /^[A-Za-z0-9+/=]{20,}/g,
+    findMatches: findSecretValues,
     redact: () => "[REDACTED]",
     confidence: "medium",
   },

@@ -1,4 +1,5 @@
 import { describe, test, expect } from "bun:test"
+import { DetectionEngine } from "../src/detection/engine.js"
 import { apiKeyPatterns } from "../src/detection/patterns/api-keys.js"
 import { credentialPatterns } from "../src/detection/patterns/credentials.js"
 import { privateKeyPatterns } from "../src/detection/patterns/private-keys.js"
@@ -195,6 +196,50 @@ describe("Docker Patterns", () => {
 // ─── Kubernetes Patterns ───
 
 describe("Kubernetes Patterns", () => {
+  const engine = new DetectionEngine(kubernetesPatterns.filter(p => p.id === "k8s-secret-data-value"))
+  const value = "QUJDREVGR0hJSktMTU5P"
+
+  test("redacts only values inside data blocks and preserves CRLF and offsets", () => {
+    const input = [
+      "metadata:", `  label: ${value}`, "data: # 🔒", "  first: short",
+      "  # comment", "", `  tls.crt: ${value} # keep`, `  api-key: ${value}==`,
+      "other:", `  last: ${value}`, "---", "  data:", "    continued:", `      ${value}`,
+    ].join("\r\n")
+    const result = engine.scan(input)
+    expect(result.redacted).toBe(input.replace(`tls.crt: ${value}`, "tls.crt: [REDACTED]")
+      .replace(`api-key: ${value}==`, "api-key: [REDACTED]").replace(`      ${value}`, "      [REDACTED]"))
+    expect(result.matches.map(m => input.slice(m.startIndex, m.endIndex))).toEqual([value, value + "==", value])
+    expect(engine.hasSensitiveData(input)).toBe(true)
+    expect(engine.hasSensitiveData(result.redacted)).toBe(false)
+  })
+
+  test("resets block state at dedent and between scans", () => {
+    expect(engine.scan(`data:\n  data:\n    ${value}`).redacted).toBe("data:\n  data:\n    [REDACTED]")
+    expect(engine.hasSensitiveData(`- data:\n    key: ${value}`)).toBe(true)
+    const input = `  key: ${value}\ndata:\n  short: ${value.slice(1)}\nname: ${value}\n  key: ${value}`
+    expect(engine.scan(input).redacted).toBe(input)
+    expect(engine.hasSensitiveData(input)).toBe(false)
+  })
+
+  test("large ordinary YAML completes in a bounded subprocess (#3)", async () => {
+    // A synchronous regex hang would also prevent an in-process timeout firing.
+    const child = Bun.spawn([process.execPath, "-e", `
+      import { DetectionEngine } from "./src/detection/engine.ts"
+      import { kubernetesPatterns } from "./src/detection/patterns/kubernetes.ts"
+      const engine = new DetectionEngine(kubernetesPatterns.filter(p => p.id === "k8s-secret-data-value"))
+      const input = "inputs:\\n" + "  description: ordinary yaml text\\n".repeat(10000) + "  label: ${value}"
+      if (engine.scan(input).hasDetections || engine.hasSensitiveData(input)) process.exit(1)
+      const secret = "data:\\n" + input.slice(8)
+      if (!engine.scan(secret).redacted.endsWith("label: [REDACTED]") || !engine.hasSensitiveData(secret)) process.exit(1)
+    `], { cwd: `${import.meta.dir}/..`, stderr: "inherit" })
+    const timer = setTimeout(() => child.kill("SIGKILL"), 3000)
+    try {
+      expect(await child.exited).toBe(0)
+    } finally {
+      clearTimeout(timer)
+    }
+  })
+
   test("Kubeconfig Client Key Data", () => {
     const p = kubernetesPatterns.find(
       (p) => p.id === "kubeconfig-client-key-data",

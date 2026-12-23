@@ -4,6 +4,16 @@ import type {
   ScanResult,
 } from "../types.js"
 
+function* findMatches(pattern: DetectionPattern, input: string) {
+  const regex = new RegExp(pattern.pattern.source, pattern.pattern.flags)
+  if (pattern.findMatches) {
+    yield* pattern.findMatches(input, regex)
+    return
+  }
+  let match: RegExpExecArray | null
+  while ((match = regex.exec(input)) !== null) yield match
+}
+
 export class DetectionEngine {
   private patterns: DetectionPattern[]
 
@@ -22,11 +32,7 @@ export class DetectionEngine {
     const allMatches: DetectionMatch[] = []
 
     for (const pattern of this.patterns) {
-      // Reset regex lastIndex for global patterns
-      const regex = new RegExp(pattern.pattern.source, pattern.pattern.flags)
-
-      let match: RegExpExecArray | null
-      while ((match = regex.exec(input)) !== null) {
+      for (const match of findMatches(pattern, input)) {
         const original = match[0]
         const redacted = pattern.redact(original)
 
@@ -82,12 +88,8 @@ export class DetectionEngine {
     if (!input || input.length === 0) return false
 
     for (const pattern of this.patterns) {
-      const regex = new RegExp(pattern.pattern.source, pattern.pattern.flags)
-      const match = regex.exec(input)
-      if (match) {
-        const redacted = pattern.redact(match[0])
-        if (redacted !== match[0]) return true
-      }
+      const match = findMatches(pattern, input).next().value
+      if (match && pattern.redact(match[0]) !== match[0]) return true
     }
     return false
   }

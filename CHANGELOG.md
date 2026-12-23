@@ -6,6 +6,11 @@ versions before 2.0.0 are available in the git history and release tags.
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevent Kubernetes secret scanning from freezing OpenCode on ordinary YAML
+  by scanning `data:` blocks one line at a time ([#3](https://github.com/toreuyar/opencode-warden/issues/3)).
+
 ### Added
 
 - One-time tool-call review on OpenCode 2.3.2: static path and LLM `ask`
