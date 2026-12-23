@@ -56,6 +56,40 @@ function writeGlobalConfig(home: string, contents: string): string {
 }
 
 describe("inline config source", () => {
+  test("fails closed without exposing record keys or invalid values in diagnostics", () => {
+    const dir = makeProjectDir()
+    const marker = "private-config-marker"
+    for (const [path, inlineConfig] of [
+      ["categories", { categories: { [marker]: true } }],
+      ["llm.headers", { llm: { headers: { [marker]: 42 } } }],
+      ["llm.providers.0.headers", { llm: { providers: [{ headers: { [marker]: false } }] } }],
+      ["llm.safetyEvaluator.operationalProfiles", {
+        llm: { safetyEvaluator: { operationalProfiles: { [marker]: marker } } },
+      }],
+      ["llm.baseUrl", { llm: { baseUrl: marker } }],
+      ["llm.safetyEvaluator.actionMode", { llm: { safetyEvaluator: { actionMode: marker } } }],
+    ] as const) {
+      const { failure, warnings } = loadConfig(dir, { skipGlobalConfig: true, inlineConfig })
+      expect(failure?.failClosed).toBe(true)
+      expect(failure?.issues[0].path).toBe(path)
+      expect(JSON.stringify({ failure, warnings })).not.toContain(marker)
+    }
+  })
+
+  test("rejects reserved record keys before Zod can discard them", () => {
+    const dir = makeProjectDir()
+    for (const config of [
+      { categories: { ["__proto__"]: false } },
+      { llm: { headers: { ["__proto__"]: "value" } } },
+      { llm: { safetyEvaluator: { operationalProfiles: { ["__proto__"]: true } } } },
+    ]) {
+      writeProjectConfig(dir, config)
+      const { failure } = loadConfig(dir, { skipGlobalConfig: true })
+      expect(failure?.failClosed).toBe(true)
+      expect(failure?.source).toBe("project")
+    }
+  })
+
   test("request policy survives provider normalization and inheritance for every component", () => {
     const dir = makeProjectDir()
     const requestPolicy = { concurrency: 1, maxAttempts: 5, initialDelayMs: 5000 }

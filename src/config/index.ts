@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync } from "fs"
 import { join } from "path"
-import type { ZodIssue } from "zod"
+import type { z } from "zod"
 import { DEFAULT_CONFIG } from "./defaults.js"
 import {
   parseVersionedConfig,
@@ -80,7 +80,7 @@ function configPathExists(configPath: string): boolean {
   }
 }
 
-function describeZodIssue(issue: ZodIssue): ConfigValidationIssue {
+function describeZodIssue(issue: z.core.$ZodIssue): ConfigValidationIssue {
   if (issue.path.length === 1 && issue.path[0] === "nonInteractive") {
     return {
       path: "nonInteractive",
@@ -88,27 +88,29 @@ function describeZodIssue(issue: ZodIssue): ConfigValidationIssue {
       message: "replace with interactive and invert the boolean value",
     }
   }
-  const path = issue.path[0] === "pathRules"
-    ? "pathRules" // Selector keys contain configured values.
-    : issue.path.map((segment) => String(segment)).join(".")
+  // Record keys are user data. Report only the schema path to the record.
+  const record = issue.path.findIndex(segment =>
+    segment === "pathRules" || segment === "categories" ||
+    segment === "headers" || segment === "operationalProfiles")
+  const path = issue.path.slice(0, record < 0 ? undefined : record + 1).map(String).join(".")
   switch (issue.code) {
     case "invalid_type":
       return {
         path,
         code: issue.code,
-        message: `expected ${issue.expected}, received ${issue.received}`,
+        message: `expected ${issue.expected}`,
       }
-    case "invalid_string":
+    case "invalid_format":
       return {
         path,
         code: issue.code,
-        message: `invalid string (${issue.validation})`,
+        message: `invalid string (${issue.format})`,
       }
     case "too_small":
       return { path, code: issue.code, message: "value is too small" }
     case "too_big":
       return { path, code: issue.code, message: "value is too large" }
-    case "invalid_enum_value":
+    case "invalid_value":
       return {
         path,
         code: issue.code,

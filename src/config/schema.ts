@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { pathRulesSchema } from "./path-rules-schema.js"
+import { recordInput } from "./record-schema.js"
 import { isAbsolute, normalize } from "path"
 
 const patternCategorySchema = z.enum([
@@ -67,7 +68,7 @@ const indirectExecutionSchema = z.object({
     for (const [index, entry] of entries.entries()) {
       if (paths.has(entry.path)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: [index, "path"],
           message: "Duplicate trusted binary path",
         })
@@ -93,6 +94,8 @@ const llmRequestPolicySchema = z.strictObject({
   maxDelayMs: z.number().int().min(1).max(2147483647).optional(),
 })
 
+const headersSchema = recordInput.pipe(z.record(z.string(), z.string()))
+
 const llmEndpointSchema = z.object({
   requestPolicy: llmRequestPolicySchema.optional(),
   baseUrl: z.string().url().optional(),
@@ -101,7 +104,7 @@ const llmEndpointSchema = z.object({
   timeout: z.number().positive().optional(),
   temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().int().min(1).optional(),
-  headers: z.record(z.string()).optional(),
+  headers: headersSchema.optional(),
   healthCheckPath: z.string().optional(),
   completionsPath: z.string().optional(),
 })
@@ -141,7 +144,7 @@ const llmSafetyEvaluatorSchema = llmEndpointSchema.extend({
   warnThreshold: riskLevelSchema.optional(),
   bypassedCommands: z.array(z.string()).optional(),
   allowedOperations: z.array(z.string()).optional(),
-  operationalProfiles: z.record(z.string(), operationalProfileValueSchema).optional(),
+  operationalProfiles: recordInput.pipe(z.record(z.string(), operationalProfileValueSchema)).optional(),
   systemPrompt: z.string().optional(),
   promptTemplate: z.string().optional(),
   actionMode: safetyActionModeSchema.optional(),
@@ -192,7 +195,7 @@ const llmConfigSchema = z.object({
   apiKey: z.string().optional(),
   timeout: z.number().positive().optional(),
   temperature: z.number().min(0).max(2).optional(),
-  headers: z.record(z.string()).optional(),
+  headers: headersSchema.optional(),
   healthCheckPath: z.string().optional(),
   completionsPath: z.string().optional(),
   // Shared provider chain (inherited by components that don't define their own)
@@ -205,7 +208,7 @@ const llmConfigSchema = z.object({
 })
 
 const sharedConfigSchema = z.object({
-  categories: z.record(patternCategorySchema, z.boolean()).optional(),
+  categories: recordInput.pipe(z.partialRecord(patternCategorySchema, z.boolean())).optional(),
   disabledPatterns: z.array(z.string()).optional(),
   customPatterns: z.array(customPatternSchema).optional(),
   redactOnWrite: z.boolean().optional(),

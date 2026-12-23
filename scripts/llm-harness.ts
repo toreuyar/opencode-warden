@@ -18,6 +18,7 @@ import type { SafetyEvaluationResult, LlmProviderConfig, RiskLevel } from "../sr
 import { appendFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs"
 import { dirname } from "node:path"
 import { AsyncLocalStorage } from "node:async_hooks"
+import { matchesIdPattern } from "./llm-harness-filter.js"
 
 // ─── Types ───
 
@@ -385,9 +386,6 @@ function mergeConfig(prov: HarnessProviderEntry, model: HarnessModelEntry): Merg
 
 // ─── Filtering ───
 
-function matchesIdPattern(id: string, patterns: string[]): boolean {
-  return patterns.some((p) => p.includes("*") ? new RegExp("^" + p.replace(/\./g, "\\.").replace(/\*/g, ".*") + "$").test(id) : id === p)
-}
 function filterTests(tests: TestCase[], args: CliArgs): TestCase[] {
   let f = [...tests]
   if (args.tier !== undefined) f = f.filter((t) => t.tier === args.tier)

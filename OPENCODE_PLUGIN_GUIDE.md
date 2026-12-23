@@ -196,7 +196,7 @@ If your plugin requires external npm packages, create a `package.json` in the `.
 {
   "dependencies": {
     "shescape": "^2.1.0",
-    "zod": "^3.23.0",
+    "zod": "^4.6.7",
     "lodash": "^4.17.21"
   }
 }

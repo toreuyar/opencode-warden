@@ -5,7 +5,7 @@ import { matchesCommandPrefix } from "./command-patterns.js"
  * Regex to match user@host or just host in SSH-style commands.
  * Captures: (user)@(host) or just (host).
  */
-const USER_HOST_RE = /^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9._-]+(?:\.[A-Za-z0-9._-]+)*)$/
+const USER_HOST_RE = /^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9._-]+)$/
 const REMOTE_READ_COMMANDS = new Set(["cat", "less", "head", "tail", "more", "vi", "vim", "nano", "view"])
 
 /**
@@ -233,7 +233,7 @@ function parseScpCommand(
   const destination = pathTokens[pathTokens.length - 1]
 
   // Determine direction and extract host from remote path (user@host:path or host:path)
-  const remoteColonRe = /^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9._-]+(?:\.[A-Za-z0-9._-]+)*):(.*)$/
+  const remoteColonRe = /^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9._-]+):(.*)$/
 
   let host = ""
   let user: string | undefined
@@ -391,7 +391,7 @@ export function extractRemoteFilePaths(parsed: ParsedSshCommand): { host: string
 
   if (parsed.type === "scp") {
     const remotePathRe =
-      /^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9._-]+(?:\.[A-Za-z0-9._-]+)*):(.+)$/
+      /^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9._-]+):(.+)$/
 
     if (parsed.scpDirection === "download") {
       // Download: remote paths are in the sources → reads
@@ -443,7 +443,7 @@ export function isInnerCommandBypassed(
   return bypassedCommands.some((prefix) => matchesCommandPrefix(inner, prefix))
 }
 
-const RSYNC_REMOTE_PATH_RE = /^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+(?:\.[A-Za-z0-9._-]+)*:/
+const RSYNC_REMOTE_PATH_RE = /^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+:/
 
 const RCLONE_REMOTE_PATH_RE = /^[A-Za-z][A-Za-z0-9_-]*:/
 

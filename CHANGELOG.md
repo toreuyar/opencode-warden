@@ -57,6 +57,24 @@ is required.
   clears temporary overrides, evaluator histories, deduplication and
   runtime rules. Warden retains session denies whose ownership is uncertain.
 
+### Security
+
+- Upgrade Zod from 3.25.76 to 4.6.7 to address
+  [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
+  Partial category overrides remain supported. Warden rejects `__proto__`
+  in configuration records and omits user-defined record keys from validation
+  diagnostics.
+- Remove ambiguous regular expression repetition in SSH, SFTP, SCP and
+  rsync host matching. This reduces the risk of a parser stall while
+  preserving host-scoped path checks and transfer direction.
+- Trim surrounding whitespace before parsing the OpenCode runtime version
+  to avoid excessive backtracking in compatibility checks.
+- Treat test ID filters in the LLM harness as literal text except for `*`.
+  Filters no longer compile user input into regular expressions.
+- Limit the test workflow to read-only repository contents, use
+  `actions/checkout@v7` and disable credential persistence. Configure
+  Dependabot for weekly Bun updates so it can maintain `bun.lock`.
+
 ### Experimental
 
 - Add opt-in `llm.systemOne` for TypeSafe-compatible decision endpoints.

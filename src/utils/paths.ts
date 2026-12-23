@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from "path"
 import { parseSshCommand, extractRemoteFilePaths } from "./ssh.js"
 import { canonicalToolName, extractPathArgument } from "./tool-compat.js"
 
-const RSYNC_REMOTE_PATH_RE = /^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9._-]+(?:\.[A-Za-z0-9._-]+)*):(.+)$/
+const RSYNC_REMOTE_PATH_RE = /^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9._-]+):(.+)$/
 
 const RCLONE_REMOTE_PATH_RE = /^([A-Za-z][A-Za-z0-9_-]*):(.+)$/
 

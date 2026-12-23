@@ -106,7 +106,8 @@ interface ParsedRuntimeVersion {
 
 /** Parse a leading `vX.Y.Z` runtime version; null when the shape is unknown. */
 export function parseRuntimeVersion(version: string): ParsedRuntimeVersion | null {
-  const match = /^\s*v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?\s*$/.exec(version)
+  // Trim separately so the suffix never competes with a trailing whitespace match.
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(version.trim())
   if (!match) return null
   return {
     major: Number(match[1]),
